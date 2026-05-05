@@ -24,14 +24,17 @@ class Settings(BaseSettings):
     # Stripe
     stripe_secret_key: str = "sk_test_placeholder"
     stripe_webhook_secret: str = "whsec_placeholder"
+    stripe_mode: str = "sandbox"
 
     # App
     environment: str = "development"
     log_level: str = "INFO"
+    cors_origins: list[str] = ["*"]
 
     class Config:
         env_file = ".env"
         case_sensitive = False
+        extra = "ignore"
 
 
 @lru_cache()

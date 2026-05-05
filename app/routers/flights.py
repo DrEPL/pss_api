@@ -13,7 +13,12 @@ from schemas.pss import FlightSearchParams, FlightOut
 router = APIRouter(prefix="/flights", tags=["Flights"])
 
 
-@router.get("/search", response_model=list[FlightOut], summary="Recherche de vols")
+@router.get(
+    "/search", 
+    response_model=list[FlightOut], 
+    summary="Recherche de vols",
+    response_description="Une liste des vols disponibles correspondant aux critères de recherche"
+)
 async def search_flights(
     params: FlightSearchParams = Depends(),
     db: AsyncSession = Depends(get_db),
@@ -21,9 +26,11 @@ async def search_flights(
 ):
     """
     Recherche des vols disponibles selon l'origine, destination, date et classe cabine.
-    Retourne une liste de vols avec disponibilité et tarifs.
+    Retourne une liste de vols avec disponibilité restante et tarifs calculés dynamiquement.
+    
+    Les tarifs des enfants sont calculés à 67% du tarif adulte, et ceux des bébés (INF) sont fixes.
 
-    **Exemple**: GET /flights/search?origin=CDG&destination=JFK&date=2026-07-01&cabin_class=Economy&adults=2
+    **Exemple**: `GET /flights/search?origin=CDG&destination=JFK&date=2026-07-01&cabin_class=Economy&adults=2`
     """
     query = select(Flight).options(
         joinedload(Flight.origin_airport),

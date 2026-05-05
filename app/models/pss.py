@@ -1,10 +1,12 @@
 import enum
+import uuid
 from datetime import datetime
 from typing import Optional
 from sqlalchemy import (
     Integer, String, Numeric, DateTime, Boolean,
     ForeignKey, Enum as SAEnum, SmallInteger, JSON
 )
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from core.database import Base
 
@@ -92,7 +94,7 @@ class PNR(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     pnr_code: Mapped[str] = mapped_column(String(10), unique=True, nullable=False)
-    user_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("users.id"))
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     type_trip: Mapped[str] = mapped_column(SAEnum(TripType, name="trip_type"), nullable=False)
     status: Mapped[str] = mapped_column(SAEnum(PNRStatus, name="pnr_status"), default="HELD")
     cabin_class: Mapped[str] = mapped_column(SAEnum(CabinClass, name="cabin_class"), default="Economy")

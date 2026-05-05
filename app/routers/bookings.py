@@ -13,10 +13,21 @@ from services.pss_service import create_booking
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
 
-@router.post("", response_model=BookingOut, status_code=201, summary="Créer un PNR (booking)")
+@router.post(
+    "", 
+    response_model=BookingOut, 
+    status_code=201, 
+    summary="Créer un PNR (Réservation)",
+    response_description="Le PNR créé avec son statut initial et la liste des passagers",
+    responses={
+        400: {"description": "Données invalides ou non-respect de l'idempotence"},
+        404: {"description": "Vol ou classe cabine introuvable"},
+        409: {"description": "Nombre de sièges insuffisant pour créer la réservation"}
+    }
+)
 async def create_booking_endpoint(
     booking_data: BookingCreate,
-    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key", description="Clé d'idempotence pour éviter les doubles réservations. Doit être unique par tentative de réservation."),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -69,13 +80,25 @@ async def create_booking_endpoint(
     )
 
 
-@router.get("/{pnr_code}", summary="Récupérer un PNR")
+@router.get(
+    "/{pnr_code}", 
+    response_model=BookingOut,
+    summary="Récupérer un PNR",
+    response_description="Les détails complets du PNR, y compris son statut de paiement et d'expiration",
+    responses={
+        404: {"description": "Aucun PNR trouvé avec ce code (ex: PNR inexistant ou mal orthographié)."}
+    }
+)
 async def get_booking(
     pnr_code: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Retourne les détails d'un PNR existant."""
+    """
+    Retourne les détails d'un PNR existant via son code alphanumérique unique (ex: `X9L2Q1`).
+    
+    - **pnr_code**: Code de réservation (insensible à la casse).
+    """
     result = await db.execute(select(PNR).where(PNR.pnr_code == pnr_code.upper()))
     pnr = result.scalar_one_or_none()
     if not pnr:
@@ -99,13 +122,27 @@ async def get_booking(
     )
 
 
-@router.delete("/{pnr_code}", status_code=204, summary="Annuler un PNR")
+@router.delete(
+    "/{pnr_code}", 
+    status_code=204, 
+    summary="Annuler un PNR",
+    responses={
+        400: {"description": "Un PNR dont les billets sont émis (TICKETED) ne peut pas être annulé par cette API basique."},
+        404: {"description": "PNR introuvable."}
+    }
+)
 async def cancel_booking(
     pnr_code: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Annule un PNR en statut HELD ou CONFIRMED. Libère les sièges."""
+    """
+    Annule un PNR en statut `HELD` ou `CONFIRMED`.
+    
+    - Libère immédiatement les verrous posés dans Redis pour libérer l'inventaire des vols.
+    - Met à jour le statut du PNR à `CANCELLED`.
+    - Les PNRs déjà au statut `TICKETED` doivent suivre un flux d'annulation / remboursement spécifique (non couvert ici).
+    """
     from datetime import datetime, timezone
     from core.redis_client import get_redis, RedisKeys
     from models.pss import PNRStatus

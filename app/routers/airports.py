@@ -12,7 +12,7 @@ from schemas.pss import AirportOut
 router = APIRouter(prefix="/airports", tags=["Airports"])
 
 
-@router.get("", response_model=list[AirportOut], summary="Lister les aéroports")
+@router.get("", response_model=list[AirportOut], summary="Lister les aéroports", response_description="Liste de tous les aéroports correspondants")
 async def list_airports(
     country: Optional[str] = None,
     city: Optional[str] = None,
@@ -21,7 +21,9 @@ async def list_airports(
 ):
     """
     Retourne la liste des aéroports disponibles dans le système.
-    Possibilité de filtrer par pays ou par ville.
+    
+    - **country**: (Optionnel) Filtre par code pays ISO 3166-1 alpha-2 (ex: FR, US)
+    - **city**: (Optionnel) Filtre par nom de ville partiel ou complet (insensible à la casse)
     """
     query = select(Airport)
     if country:
@@ -33,14 +35,24 @@ async def list_airports(
     return result.scalars().all()
 
 
-@router.get("/{iata_code}", response_model=AirportOut, summary="Détails d'un aéroport")
+@router.get(
+    "/{iata_code}", 
+    response_model=AirportOut, 
+    summary="Détails d'un aéroport",
+    response_description="Les informations complètes de l'aéroport",
+    responses={
+        404: {"description": "Aéroport introuvable. Le code IATA n'existe pas dans la base de données."}
+    }
+)
 async def get_airport(
     iata_code: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
-    Retourne les informations détaillées d'un aéroport via son code IATA (3 lettres).
+    Retourne les informations détaillées d'un aéroport via son code IATA à 3 lettres.
+    
+    - **iata_code**: Code IATA de l'aéroport (ex: CDG, JFK, LHR). Insensible à la casse.
     """
     result = await db.execute(select(Airport).where(Airport.iata_code == iata_code.upper()))
     airport = result.scalar_one_or_none()

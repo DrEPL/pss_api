@@ -1,3 +1,4 @@
+import uuid
 from datetime import date, datetime
 from typing import Optional
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -27,7 +28,7 @@ class TokenResponse(BaseModel):
 
 
 class UserOut(BaseModel):
-    id: str
+    id: uuid.UUID
     email: str
     username: str
     full_name: Optional[str]

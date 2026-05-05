@@ -15,8 +15,22 @@ from schemas.pss import UserCreate, TokenResponse, UserOut
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
-@router.post("/register", response_model=UserOut, status_code=201, summary="Créer un compte")
+@router.post(
+    "/register", 
+    response_model=UserOut, 
+    status_code=201, 
+    summary="Créer un compte agent",
+    response_description="Les informations du nouvel utilisateur créé",
+    responses={
+        400: {"description": "Email déjà utilisé. Veuillez vous connecter ou utiliser une autre adresse."}
+    }
+)
 async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
+    """
+    Inscrit un nouvel agent de voyage ou administrateur.
+    
+    L'email doit être unique. Le mot de passe sera hashé de façon sécurisée via Bcrypt.
+    """
     # Check uniqueness
     result = await db.execute(select(User).where(User.email == user_data.email))
     if result.scalar_one_or_none():
@@ -35,14 +49,25 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
     return UserOut.model_validate(user)
 
 
-@router.post("/token", response_model=TokenResponse, summary="Obtenir un JWT")
+@router.post(
+    "/token", 
+    response_model=TokenResponse, 
+    summary="Obtenir un Access Token (Login)",
+    response_description="Le jeton d'accès JWT et le jeton de rafraîchissement",
+    responses={
+        401: {"description": "Identifiants invalides (nom d'utilisateur ou mot de passe incorrect)"},
+        403: {"description": "Le compte utilisateur a été désactivé par un administrateur."}
+    }
+)
 async def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Authentification OAuth2 (username + password).
-    Retourne `access_token` (JWT) et `refresh_token`.
+    Authentification OAuth2 (flux par mot de passe).
+    
+    Prend en entrée `username` et `password` via form-data (`application/x-www-form-urlencoded`).
+    Retourne un `access_token` (JWT) valide pour authentifier les requêtes suivantes (via l'en-tête `Authorization: Bearer <token>`).
     """
     result = await db.execute(select(User).where(User.username == form_data.username))
     user = result.scalar_one_or_none()

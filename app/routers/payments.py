@@ -19,8 +19,16 @@ router = APIRouter(prefix="/payments", tags=["Payments"])
 stripe.api_key = settings.stripe_secret_key
 
 
-@router.post("/init", response_model=PaymentIntentOut, status_code=201,
-             summary="Créer un Payment Intent")
+@router.post(
+    "/init", 
+    response_model=PaymentIntentOut, 
+    status_code=201,
+    summary="Créer un Payment Intent (Paiement)",
+    response_description="Le client secret Stripe et l'identifiant du paiement interne",
+    responses={
+        404: {"description": "Le PNR n'existe pas ou est déjà payé"}
+    }
+)
 async def init_payment(
     pmt: PaymentInitRequest,
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
@@ -180,7 +188,14 @@ async def _handle_payment_failed(data: dict, db: AsyncSession):
     await redis.delete(RedisKeys.pnr_hold(pnr_code))
 
 
-@router.get("/{pnr_code}", summary="Statut de paiement d'un PNR")
+@router.get(
+    "/{pnr_code}", 
+    summary="Statut de paiement d'un PNR",
+    response_description="L'état du PNR et la liste de ses tentatives de paiement",
+    responses={
+        404: {"description": "PNR introuvable"}
+    }
+)
 async def get_payment_status(
     pnr_code: str,
     db: AsyncSession = Depends(get_db),

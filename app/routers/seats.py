@@ -17,7 +17,15 @@ router = APIRouter(prefix="/seats", tags=["Seats"])
 SEAT_LOCK_TTL = 900  # 15 min lock while user selects seat
 
 
-@router.patch("/assign", summary="Assigner un siège à un passager")
+@router.patch(
+    "/assign", 
+    summary="Assigner un siège à un passager",
+    response_description="Confirmation de l'assignation temporaire du siège (Lock Redis)",
+    responses={
+        404: {"description": "PNR introuvable ou passager non trouvé pour ce vol"},
+        409: {"description": "Siège déjà réservé et verrouillé par une autre session"}
+    }
+)
 async def assign_seat(
     req: SeatAssignRequest,
     db: AsyncSession = Depends(get_db),
@@ -84,7 +92,14 @@ async def assign_seat(
     }
 
 
-@router.get("/{flight_id}/map", summary="Plan de cabine d'un vol")
+@router.get(
+    "/{flight_id}/map", 
+    summary="Plan de cabine d'un vol",
+    response_description="Le plan de la cabine avec l'état actuel de chaque siège (AVAILABLE, LOCKED, OCCUPIED)",
+    responses={
+        404: {"description": "Vol introuvable"}
+    }
+)
 async def get_seat_map(
     flight_id: int,
     cabin_class: str = "Economy",
