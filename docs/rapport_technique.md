@@ -19,6 +19,7 @@ graph LR
       PR[/payments]
       TR[/tickets]
       SR[/seats]
+      AR[/airports]
     end
     subgraph Core["PSS Core Services"]
       BS[Booking Service]
@@ -35,7 +36,7 @@ graph LR
       CB[Celery Beat]
     end
     C -->|HTTPS + JWT| GW
-    GW --> FR & BR & PR & TR & SR
+    GW --> FR & BR & PR & TR & SR & AR
     BR --> BS --> PG & RD
     PR --> PS --> PG & RD
     TR --> TS --> PG
@@ -122,7 +123,7 @@ pss_api/
     ├── models/pss.py        ← ORM: PNR, Passenger, Payment, Ticket, Flight
     ├── schemas/pss.py       ← Pydantic v2 schemas
     ├── services/pss_service.py ← Business logic
-    ├── routers/             ← auth, flights, bookings, payments, tickets, seats
+    ├── routers/             ← auth, flights, bookings, payments, tickets, seats, airports
     └── workers/celery_app.py ← Expiration PNR (cron 5min)
 ```
 
@@ -213,7 +214,21 @@ classDiagram
     }
     class Flight {
         +String flight_number
+        +String origin (FK)
+        +String destination (FK)
+        +Int aircraft_id (FK)
         +Int eco_available
+    }
+    class Airport {
+        +String iata_code (PK)
+        +String name
+        +String city
+        +String country
+    }
+    class Aircraft {
+        +Int id (PK)
+        +String iata_code
+        +String name
     }
 
     PNR "1" --> "1..*" Passenger
@@ -223,6 +238,9 @@ classDiagram
     BookingItem "*" --> "1" Flight
     Ticket "*" --> "1" Passenger
     Passenger "0..1" --> "0..1" Passenger : INF→ADT
+    Flight "*" --> "1" Airport : origin
+    Flight "*" --> "1" Airport : destination
+    Flight "*" --> "0..1" Aircraft : aircraft
 ```
 
 ---

@@ -9,6 +9,34 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from core.database import Base
 
 
+class Airport(Base):
+    __tablename__ = "airports"
+
+    iata_code: Mapped[str] = mapped_column(String(3), primary_key=True)
+    icao_code: Mapped[Optional[str]] = mapped_column(String(4))
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    city: Mapped[str] = mapped_column(String(100), nullable=False)
+    country: Mapped[str] = mapped_column(String(2), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(50), default="UTC")
+    latitude: Mapped[Optional[float]] = mapped_column(Numeric(9, 6))
+    longitude: Mapped[Optional[float]] = mapped_column(Numeric(9, 6))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Aircraft(Base):
+    __tablename__ = "aircraft"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    iata_code: Mapped[str] = mapped_column(String(3), unique=True, nullable=False)
+    icao_code: Mapped[Optional[str]] = mapped_column(String(4))
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    total_seats: Mapped[int] = mapped_column(Integer, nullable=False)
+    economy_seats: Mapped[int] = mapped_column(Integer, default=0)
+    business_seats: Mapped[int] = mapped_column(Integer, default=0)
+    first_seats: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class TripType(str, enum.Enum):
     OW = "OW"
     RT = "RT"
@@ -179,10 +207,11 @@ class Flight(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     flight_number: Mapped[str] = mapped_column(String(10))
     airline_code: Mapped[str] = mapped_column(String(2))
-    origin: Mapped[str] = mapped_column(String(3))
-    destination: Mapped[str] = mapped_column(String(3))
+    origin: Mapped[str] = mapped_column(String(3), ForeignKey("airports.iata_code"))
+    destination: Mapped[str] = mapped_column(String(3), ForeignKey("airports.iata_code"))
     departure_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     arrival_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    aircraft_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("aircraft.id"))
     status: Mapped[str] = mapped_column(String(20), default="SCHEDULED")
     eco_capacity: Mapped[int] = mapped_column(Integer, default=0)
     eco_available: Mapped[int] = mapped_column(Integer, default=0)
@@ -195,3 +224,7 @@ class Flight(Base):
     first_base_price: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    origin_airport: Mapped["Airport"] = relationship("Airport", foreign_keys=[origin])
+    destination_airport: Mapped["Airport"] = relationship("Airport", foreign_keys=[destination])
+    aircraft: Mapped[Optional["Aircraft"]] = relationship("Aircraft")

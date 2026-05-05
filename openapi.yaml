@@ -170,6 +170,30 @@ components:
       properties:
         detail: { type: string }
 
+    AirportOut:
+      type: object
+      properties:
+        iata_code: { type: string, example: "CDG" }
+        icao_code: { type: string, example: "LFPG" }
+        name: { type: string, example: "Charles de Gaulle Airport" }
+        city: { type: string, example: "Paris" }
+        country: { type: string, example: "FR" }
+        timezone: { type: string, example: "Europe/Paris" }
+        latitude: { type: number, example: 49.0097 }
+        longitude: { type: number, example: 2.5479 }
+
+    AircraftOut:
+      type: object
+      properties:
+        id: { type: integer }
+        iata_code: { type: string, example: "320" }
+        icao_code: { type: string, example: "A320" }
+        name: { type: string, example: "Airbus A320" }
+        total_seats: { type: integer }
+        economy_seats: { type: integer }
+        business_seats: { type: integer }
+        first_seats: { type: integer }
+
 security:
   - BearerAuth: []
 
@@ -503,6 +527,49 @@ paths:
         "200":
           description: Plan de cabine avec disponibilité
         "404": { description: Vol introuvable }
+
+  /airports:
+    get:
+      tags: [Airports]
+      summary: Lister les aéroports
+      parameters:
+        - name: country
+          in: query
+          required: false
+          schema: { type: string }
+          description: Code pays (ISO 2 lettres)
+        - name: city
+          in: query
+          required: false
+          schema: { type: string }
+          description: Nom de la ville
+      responses:
+        "200":
+          description: Liste d'aéroports
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AirportOut" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /airports/{iata_code}:
+    get:
+      tags: [Airports]
+      summary: Détails d'un aéroport
+      parameters:
+        - name: iata_code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Détails de l'aéroport
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AirportOut" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: Aéroport introuvable }
 
   /health:
     get:

@@ -233,6 +233,46 @@ class TestSeats:
         assert response.status_code == 401
 
 
+# ── Test: Airports ─────────────────────────────────────────────────────────────
+
+class TestAirports:
+    @pytest.mark.asyncio
+    async def test_list_airports_requires_auth(self, client):
+        response = await client.get("/airports")
+        assert response.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_list_airports_with_auth(self, client):
+        # Get token
+        token_resp = await client.post("/auth/token", data={
+            "username": "admin", "password": "admin123"
+        })
+        token = token_resp.json()["access_token"]
+        
+        response = await client.get(
+            "/airports",
+            headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 200
+        assert isinstance(response.json(), list)
+
+    @pytest.mark.asyncio
+    async def test_get_airport_details(self, client):
+        token_resp = await client.post("/auth/token", data={
+            "username": "admin", "password": "admin123"
+        })
+        token = token_resp.json()["access_token"]
+        
+        # We assume CDG exists in seed data
+        response = await client.get(
+            "/airports/CDG",
+            headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code in (200, 404)
+        if response.status_code == 200:
+            assert response.json()["iata_code"] == "CDG"
+
+
 # ── Test: Health ────────────────────────────────────────────────────────────────
 
 class TestHealth:

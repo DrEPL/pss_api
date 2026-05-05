@@ -38,6 +38,36 @@ class UserOut(BaseModel):
         from_attributes = True
 
 
+# ── Reference Data ────────────────────────────────────────────────────────────
+
+class AirportOut(BaseModel):
+    iata_code: str
+    icao_code: Optional[str]
+    name: str
+    city: str
+    country: str
+    timezone: str
+    latitude: Optional[float]
+    longitude: Optional[float]
+
+    class Config:
+        from_attributes = True
+
+
+class AircraftOut(BaseModel):
+    id: int
+    iata_code: str
+    icao_code: Optional[str]
+    name: str
+    total_seats: int
+    economy_seats: int
+    business_seats: int
+    first_seats: int
+
+    class Config:
+        from_attributes = True
+
+
 # ── Flights ───────────────────────────────────────────────────────────────────
 
 class FlightSearchParams(BaseModel):
@@ -66,6 +96,14 @@ class FlightOut(BaseModel):
     price_per_infant: float
     currency: str = "EUR"
     status: str
+
+    # Nested reference data
+    origin_airport: Optional[AirportOut] = None
+    destination_airport: Optional[AirportOut] = None
+    aircraft: Optional[AircraftOut] = None
+
+    class Config:
+        from_attributes = True
 
 
 # ── Passengers ────────────────────────────────────────────────────────────────
@@ -203,3 +241,6 @@ class TicketOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+

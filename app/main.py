@@ -12,7 +12,7 @@ import time
 from core.config import settings
 from core.database import engine, Base
 from core.redis_client import get_redis, close_redis
-from routers import auth, flights, bookings, payments, tickets, seats
+from routers import auth, flights, bookings, payments, tickets, seats, airports
 
 logger = structlog.get_logger()
 
@@ -102,6 +102,7 @@ app.include_router(bookings.router)
 app.include_router(payments.router)
 app.include_router(tickets.router)
 app.include_router(seats.router)
+app.include_router(airports.router)
 
 
 @app.get("/", tags=["Health"])

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.orm import joinedload
 from datetime import datetime
 
 from core.database import get_db
@@ -24,7 +25,11 @@ async def search_flights(
 
     **Exemple**: GET /flights/search?origin=CDG&destination=JFK&date=2026-07-01&cabin_class=Economy&adults=2
     """
-    query = select(Flight).where(
+    query = select(Flight).options(
+        joinedload(Flight.origin_airport),
+        joinedload(Flight.destination_airport),
+        joinedload(Flight.aircraft)
+    ).where(
         Flight.origin == params.origin.upper(),
         Flight.destination == params.destination.upper(),
         Flight.departure_time >= datetime.combine(params.date, datetime.min.time()),
@@ -64,7 +69,11 @@ async def search_flights(
             price_per_adult=price_adult,
             price_per_child=price_child,
             price_per_infant=price_infant,
+            currency="EUR",
             status=f.status,
+            origin_airport=f.origin_airport,
+            destination_airport=f.destination_airport,
+            aircraft=f.aircraft
         ))
 
     return output
