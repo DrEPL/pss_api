@@ -1,0 +1,205 @@
+from datetime import date, datetime
+from typing import Optional
+from pydantic import BaseModel, EmailStr, Field, field_validator
+from models.pss import PassengerType, CabinClass, TripType
+
+
+# ── Auth ──────────────────────────────────────────────────────────────────────
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    username: str = Field(..., min_length=3, max_length=50)
+    password: str = Field(..., min_length=8)
+    full_name: Optional[str] = None
+    agency_code: Optional[str] = None
+
+
+class UserLogin(BaseModel):
+    username: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
+
+
+class UserOut(BaseModel):
+    id: str
+    email: str
+    username: str
+    full_name: Optional[str]
+    is_admin: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# ── Flights ───────────────────────────────────────────────────────────────────
+
+class FlightSearchParams(BaseModel):
+    origin: str = Field(..., min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    destination: str = Field(..., min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    date: date
+    cabin_class: CabinClass = CabinClass.Economy
+    adults: int = Field(1, ge=1, le=9)
+    children: int = Field(0, ge=0, le=8)
+    infants: int = Field(0, ge=0, le=4)
+
+
+class FlightOut(BaseModel):
+    id: int
+    flight_number: str
+    airline_code: str
+    origin: str
+    destination: str
+    departure_time: datetime
+    arrival_time: datetime
+    duration_minutes: int
+    cabin_class: str
+    available_seats: int
+    price_per_adult: float
+    price_per_child: float
+    price_per_infant: float
+    currency: str = "EUR"
+    status: str
+
+
+# ── Passengers ────────────────────────────────────────────────────────────────
+
+class PassengerCreate(BaseModel):
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str = Field(..., min_length=1, max_length=100)
+    passenger_type: PassengerType
+    date_of_birth: date
+    gender: Optional[str] = "U"
+    nationality: Optional[str] = Field(None, min_length=2, max_length=2)
+    passport_number: Optional[str] = None
+    passport_expiry: Optional[date] = None
+    passport_country: Optional[str] = Field(None, min_length=2, max_length=2)
+    associated_adult_id: Optional[int] = None  # required for INF
+    ffp_number: Optional[str] = None
+    ffp_airline: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = None
+
+    @field_validator("associated_adult_id")
+    @classmethod
+    def inf_needs_adult(cls, v, info):
+        if info.data.get("passenger_type") == PassengerType.INF and v is None:
+            raise ValueError("Un bébé (INF) doit avoir un adulte associé (associated_adult_id)")
+        return v
+
+
+class PassengerOut(PassengerCreate):
+    id: int
+    pnr_id: int
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# ── Segments ──────────────────────────────────────────────────────────────────
+
+class SegmentCreate(BaseModel):
+    flight_id: int
+    origin: str = Field(..., min_length=3, max_length=3)
+    destination: str = Field(..., min_length=3, max_length=3)
+
+
+# ── Booking ───────────────────────────────────────────────────────────────────
+
+class BookingCreate(BaseModel):
+    type_trip: TripType
+    segments: list[SegmentCreate] = Field(..., min_length=1, max_length=10)
+    passengers: list[PassengerCreate] = Field(..., min_length=1, max_length=9)
+    cabin_class: CabinClass = CabinClass.Economy
+    currency: str = Field("EUR", min_length=3, max_length=3)
+    idempotency_key: Optional[str] = None
+
+    @field_validator("passengers")
+    @classmethod
+    def validate_passenger_mix(cls, passengers):
+        adults = [p for p in passengers if p.passenger_type == PassengerType.ADT]
+        infants = [p for p in passengers if p.passenger_type == PassengerType.INF]
+        if not adults:
+            raise ValueError("Au moins un adulte (ADT) est requis")
+        if len(infants) > len(adults):
+            raise ValueError("Impossible d'avoir plus de bébés (INF) que d'adultes (ADT)")
+        return passengers
+
+
+class BookingOut(BaseModel):
+    pnr: str
+    status: str
+    type_trip: str
+    cabin_class: str
+    currency: str
+    base_amount: float
+    tax_amount: float
+    total_amount: float
+    hold_expires_at: Optional[datetime]
+    passengers: list[PassengerOut]
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# ── Payment ───────────────────────────────────────────────────────────────────
+
+class PaymentInitRequest(BaseModel):
+    pnr: str = Field(..., min_length=6, max_length=10)
+    amount: float = Field(..., gt=0)
+    currency: str = Field("EUR", min_length=3, max_length=3)
+    payment_method: str = Field("card", description="card | bank_transfer | wallet")
+    idempotency_key: Optional[str] = None
+
+
+class PaymentIntentOut(BaseModel):
+    payment_id: int
+    payment_intent_id: str
+    client_secret: Optional[str]
+    amount: float
+    currency: str
+    status: str
+
+
+# ── Seats ─────────────────────────────────────────────────────────────────────
+
+class SeatAssignRequest(BaseModel):
+    pnr: str
+    passenger_id: int
+    segment_index: int = Field(0, ge=0)
+    seat_number: str = Field(..., min_length=2, max_length=5, pattern=r"^\d{1,2}[A-Z]$")
+
+
+class SeatOut(BaseModel):
+    id: int
+    seat_number: str
+    row_number: int
+    seat_letter: str
+    cabin_class: str
+    is_window: bool
+    is_aisle: bool
+    is_extra_legroom: bool
+    status: str
+
+
+# ── Ticket ────────────────────────────────────────────────────────────────────
+
+class TicketOut(BaseModel):
+    id: int
+    ticket_number: str
+    pnr: str
+    passenger_id: int
+    booking_item_id: int
+    status: str
+    issued_at: datetime
+
+    class Config:
+        from_attributes = True

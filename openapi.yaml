@@ -1,0 +1,530 @@
+openapi: "3.1.0"
+info:
+  title: PSS Core API
+  description: |
+    Passenger Service System (PSS) Core API — type Duffel.
+    Flux principal : **Search → Book → Pay → Ticket**
+  version: "1.0.0"
+  contact:
+    name: PSS Core Team
+
+servers:
+  - url: http://localhost:8000
+    description: Docker local
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    FlightOut:
+      type: object
+      properties:
+        id: { type: integer }
+        flight_number: { type: string, example: "AF001" }
+        airline_code: { type: string, example: "AF" }
+        origin: { type: string, example: "CDG" }
+        destination: { type: string, example: "JFK" }
+        departure_time: { type: string, format: date-time }
+        arrival_time: { type: string, format: date-time }
+        duration_minutes: { type: integer, example: 480 }
+        cabin_class: { type: string, enum: [Economy, PremiumEconomy, Business, First] }
+        available_seats: { type: integer, example: 42 }
+        price_per_adult: { type: number, example: 450.00 }
+        price_per_child: { type: number, example: 301.50 }
+        price_per_infant: { type: number, example: 80.00 }
+        currency: { type: string, example: "EUR" }
+        status: { type: string, example: "SCHEDULED" }
+
+    PassengerCreate:
+      type: object
+      required: [first_name, last_name, passenger_type, date_of_birth]
+      properties:
+        first_name: { type: string, example: "Alice" }
+        last_name: { type: string, example: "Dupont" }
+        passenger_type:
+          type: string
+          enum: [ADT, CHD, INF]
+          description: "ADT=Adult, CHD=Child(2-11y), INF=Infant(<2y)"
+        date_of_birth: { type: string, format: date, example: "1980-05-14" }
+        gender: { type: string, enum: [M, F, U], default: "U" }
+        nationality: { type: string, example: "FR" }
+        passport_number: { type: string, example: "12AB34567" }
+        passport_expiry: { type: string, format: date }
+        passport_country: { type: string, example: "FR" }
+        associated_adult_id:
+          type: integer
+          description: "Requis pour INF (index 1-based dans la liste passagers)"
+          example: 1
+        ffp_number: { type: string }
+        ffp_airline: { type: string }
+        email: { type: string, format: email }
+        phone: { type: string }
+
+    SegmentCreate:
+      type: object
+      required: [flight_id, origin, destination]
+      properties:
+        flight_id: { type: integer, example: 1 }
+        origin: { type: string, example: "CDG" }
+        destination: { type: string, example: "JFK" }
+
+    BookingCreate:
+      type: object
+      required: [type_trip, segments, passengers, cabin_class]
+      properties:
+        type_trip:
+          type: string
+          enum: [OW, RT, MC]
+          description: "OW=One Way, RT=Round Trip, MC=Multi City"
+        segments:
+          type: array
+          items: { $ref: "#/components/schemas/SegmentCreate" }
+          minItems: 1
+        passengers:
+          type: array
+          items: { $ref: "#/components/schemas/PassengerCreate" }
+          minItems: 1
+          maxItems: 9
+        cabin_class:
+          type: string
+          enum: [Economy, PremiumEconomy, Business, First]
+          default: Economy
+        currency:
+          type: string
+          default: "EUR"
+      example:
+        type_trip: "RT"
+        segments:
+          - { flight_id: 1, origin: "CDG", destination: "JFK" }
+          - { flight_id: 2, origin: "JFK", destination: "CDG" }
+        passengers:
+          - { first_name: "Alice", last_name: "Dupont", passenger_type: "ADT", date_of_birth: "1980-05-14" }
+          - { first_name: "Jean",  last_name: "Dupont", passenger_type: "CHD", date_of_birth: "2015-09-30" }
+          - { first_name: "Marie", last_name: "Dupont", passenger_type: "INF", date_of_birth: "2023-03-01", associated_adult_id: 1 }
+        cabin_class: "Economy"
+        currency: "EUR"
+
+    BookingOut:
+      type: object
+      properties:
+        pnr: { type: string, example: "ABC123" }
+        status: { type: string, enum: [HELD, CONFIRMED, TICKETED, CANCELLED, EXPIRED] }
+        type_trip: { type: string }
+        cabin_class: { type: string }
+        currency: { type: string }
+        base_amount: { type: number, example: 759.00 }
+        tax_amount: { type: number, example: 91.08 }
+        total_amount: { type: number, example: 850.08 }
+        hold_expires_at: { type: string, format: date-time }
+        passengers:
+          type: array
+          items: { $ref: "#/components/schemas/PassengerCreate" }
+        created_at: { type: string, format: date-time }
+
+    PaymentInitRequest:
+      type: object
+      required: [pnr, amount, currency]
+      properties:
+        pnr: { type: string, example: "ABC123" }
+        amount: { type: number, example: 850.08 }
+        currency: { type: string, example: "EUR" }
+        payment_method: { type: string, enum: [card, bank_transfer, wallet], default: "card" }
+        idempotency_key: { type: string, example: "order-xyz-9876" }
+
+    PaymentIntentOut:
+      type: object
+      properties:
+        payment_id: { type: integer }
+        payment_intent_id: { type: string, example: "pi_3OoMjXB..." }
+        client_secret: { type: string, example: "pi_3OoMjXB..._secret_..." }
+        amount: { type: number }
+        currency: { type: string }
+        status: { type: string, enum: [PENDING, SUCCESS, FAILED] }
+
+    SeatAssignRequest:
+      type: object
+      required: [pnr, passenger_id, seat_number]
+      properties:
+        pnr: { type: string, example: "ABC123" }
+        passenger_id: { type: integer, example: 1 }
+        segment_index: { type: integer, default: 0 }
+        seat_number: { type: string, example: "12A", pattern: "^\\d{1,2}[A-Z]$" }
+
+    TicketOut:
+      type: object
+      properties:
+        id: { type: integer }
+        ticket_number: { type: string, example: "074-0000100001" }
+        pnr: { type: string }
+        passenger_id: { type: integer }
+        booking_item_id: { type: integer }
+        status: { type: string, enum: [ISSUED, USED, CANCELLED, REFUNDED, VOID] }
+        issued_at: { type: string, format: date-time }
+
+    ErrorResponse:
+      type: object
+      properties:
+        detail: { type: string }
+
+security:
+  - BearerAuth: []
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Créer un compte utilisateur
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, username, password]
+              properties:
+                email: { type: string, format: email }
+                username: { type: string, minLength: 3 }
+                password: { type: string, minLength: 8 }
+                full_name: { type: string }
+      responses:
+        "201": { description: Compte créé }
+        "400": { description: Email/username déjà utilisé }
+
+  /auth/token:
+    post:
+      tags: [Auth]
+      summary: Obtenir un JWT (OAuth2 Password)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Token JWT
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token: { type: string }
+                  refresh_token: { type: string }
+                  token_type: { type: string }
+                  expires_in: { type: integer }
+        "401": { description: Identifiants invalides }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Profil utilisateur courant
+      responses:
+        "200": { description: Profil utilisateur }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /flights/search:
+    get:
+      tags: [Flights]
+      summary: Recherche de vols disponibles
+      parameters:
+        - name: origin
+          in: query
+          required: true
+          schema: { type: string, pattern: "^[A-Z]{3}$" }
+          description: Code IATA aéroport départ (ex. CDG)
+        - name: destination
+          in: query
+          required: true
+          schema: { type: string, pattern: "^[A-Z]{3}$" }
+          description: Code IATA aéroport arrivée (ex. JFK)
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+          description: Date de départ (YYYY-MM-DD)
+        - name: cabin_class
+          in: query
+          schema:
+            type: string
+            enum: [Economy, PremiumEconomy, Business, First]
+            default: Economy
+        - name: adults
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 9, default: 1 }
+        - name: children
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: infants
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Liste de vols
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/FlightOut" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /bookings:
+    post:
+      tags: [Bookings]
+      summary: Créer un PNR (réservation en statut HELD)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+          description: Clé d'idempotence pour éviter les doublons
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookingCreate" }
+      responses:
+        "201":
+          description: PNR créé (HELD)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookingOut" }
+              example:
+                pnr: "ABC123"
+                status: "HELD"
+                total_amount: 850.08
+                hold_expires_at: "2026-05-06T03:12:05Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { description: Siège ou vol non disponible }
+        "422": { description: Données invalides }
+
+  /bookings/{pnr_code}:
+    get:
+      tags: [Bookings]
+      summary: Détails d'un PNR
+      parameters:
+        - name: pnr_code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookingOut" }
+        "404": { description: PNR introuvable }
+    delete:
+      tags: [Bookings]
+      summary: Annuler un PNR (HELD ou CONFIRMED)
+      parameters:
+        - name: pnr_code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: PNR annulé }
+        "400": { description: PNR TICKETED - annulation impossible directement }
+        "404": { description: PNR introuvable }
+
+  /payments/init:
+    post:
+      tags: [Payments]
+      summary: Créer un Payment Intent Stripe
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentInitRequest" }
+      responses:
+        "201":
+          description: Payment Intent créé
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentIntentOut" }
+        "400": { description: PNR en mauvais statut }
+        "404": { description: PNR introuvable }
+        "409": { description: Clé d'idempotence déjà utilisée }
+
+  /payments/webhook:
+    post:
+      tags: [Payments]
+      summary: Webhook Stripe (callback paiement)
+      security: []
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type: { type: string, example: "payment_intent.succeeded" }
+                id: { type: string, example: "evt_123" }
+                data:
+                  type: object
+                  properties:
+                    object:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        metadata:
+                          type: object
+                          properties:
+                            pnr: { type: string }
+                        amount: { type: integer }
+                        currency: { type: string }
+      responses:
+        "200":
+          description: Webhook reçu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received: { type: boolean }
+                  event: { type: string }
+        "400": { description: Signature invalide ou payload malformé }
+
+  /payments/{pnr_code}:
+    get:
+      tags: [Payments]
+      summary: Statut paiement d'un PNR
+      parameters:
+        - name: pnr_code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Statut paiements
+        "404": { description: PNR introuvable }
+
+  /tickets/{pnr_code}:
+    get:
+      tags: [Tickets]
+      summary: Récupérer les e-tickets d'un PNR
+      parameters:
+        - name: pnr_code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Liste de tickets
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TicketOut" }
+        "404": { description: PNR ou tickets introuvables }
+
+  /tickets/issue/{pnr_code}:
+    post:
+      tags: [Tickets]
+      summary: Émettre les billets manuellement (PNR CONFIRMED)
+      parameters:
+        - name: pnr_code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Billets émis
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pnr: { type: string }
+                  status: { type: string }
+                  tickets_issued: { type: integer }
+                  ticket_numbers: { type: array, items: { type: string } }
+        "400": { description: Conditions non remplies }
+        "404": { description: PNR introuvable }
+
+  /seats/assign:
+    patch:
+      tags: [Seats]
+      summary: Assigner un siège (verrou Redis 15 min)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SeatAssignRequest" }
+      responses:
+        "200":
+          description: Siège verrouillé
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pnr: { type: string }
+                  seat_number: { type: string }
+                  locked_until: { type: string, format: date-time }
+                  status: { type: string }
+        "404": { description: PNR ou segment introuvable }
+        "409": { description: Siège déjà pris }
+
+  /seats/{flight_id}/map:
+    get:
+      tags: [Seats]
+      summary: Plan de cabine d'un vol
+      parameters:
+        - name: flight_id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: cabin_class
+          in: query
+          schema:
+            type: string
+            enum: [Economy, PremiumEconomy, Business, First]
+            default: Economy
+      responses:
+        "200":
+          description: Plan de cabine avec disponibilité
+        "404": { description: Vol introuvable }
+
+  /health:
+    get:
+      tags: [Health]
+      summary: Healthcheck
+      security: []
+      responses:
+        "200":
+          description: État du service
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [healthy, degraded] }
+                  redis: { type: string }
+                  environment: { type: string }
+
+components:
+  responses:
+    Unauthorized:
+      description: Token JWT manquant ou invalide
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }

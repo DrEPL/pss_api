@@ -1,0 +1,138 @@
+version: '3.8'
+
+services:
+  api:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: pss_api
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://pss_user:pss_pass@db:5432/pss_db}
+      - SYNC_DATABASE_URL=${SYNC_DATABASE_URL:-postgresql://pss_user:pss_pass@db:5432/pss_db}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - JWT_SECRET=${JWT_SECRET:-supersecretjwt_change_in_production}
+      - JWT_ALGORITHM=${JWT_ALGORITHM:-HS256}
+      - ACCESS_TOKEN_EXPIRE_MINUTES=${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      - HOLD_TTL_HOURS=${HOLD_TTL_HOURS:-12}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:-sk_test_YOUR_STRIPE_KEY}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-whsec_YOUR_WEBHOOK_SECRET}
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - ./app:/app
+    networks:
+      - pss_network
+    restart: unless-stopped
+
+  db:
+    image: postgres:15-alpine
+    container_name: pss_postgres
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-pss_user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-pss_pass}
+      - POSTGRES_DB=${POSTGRES_DB:-pss_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pss_user} -d ${POSTGRES_DB:-pss_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pss_network
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: pss_redis
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - pss_network
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: pss_worker
+    command: celery -A workers.celery_app worker --loglevel=info --concurrency=4 -Q pss_queue
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://pss_user:pss_pass@db:5432/pss_db}
+      - SYNC_DATABASE_URL=${SYNC_DATABASE_URL:-postgresql://pss_user:pss_pass@db:5432/pss_db}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - CELERY_BROKER_URL=${REDIS_URL:-redis://redis:6379/0}
+      - HOLD_TTL_HOURS=${HOLD_TTL_HOURS:-12}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - ./app:/app
+    networks:
+      - pss_network
+    restart: unless-stopped
+
+  beat:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: pss_beat
+    command: celery -A workers.celery_app beat --loglevel=info --scheduler celery.beat:PersistentScheduler
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://pss_user:pss_pass@db:5432/pss_db}
+      - SYNC_DATABASE_URL=${SYNC_DATABASE_URL:-postgresql://pss_user:pss_pass@db:5432/pss_db}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - CELERY_BROKER_URL=${REDIS_URL:-redis://redis:6379/0}
+      - HOLD_TTL_HOURS=${HOLD_TTL_HOURS:-12}
+    depends_on:
+      - redis
+      - worker
+    volumes:
+      - ./app:/app
+    networks:
+      - pss_network
+    restart: unless-stopped
+
+  # Flower for Celery monitoring (optional)
+  flower:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: pss_flower
+    command: celery -A workers.celery_app flower --port=5555
+    ports:
+      - "5555:5555"
+    environment:
+      - CELERY_BROKER_URL=${REDIS_URL:-redis://redis:6379/0}
+    depends_on:
+      - redis
+      - worker
+    networks:
+      - pss_network
+    profiles:
+      - monitoring
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  pss_network:
+    driver: bridge
