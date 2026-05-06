@@ -124,23 +124,23 @@ app.include_router(seats.router)
 app.include_router(airports.router)
 
 
-@app.get("/", tags=["Health"])
+from schemas.responses import StandardResponse
+
+@app.get("/", tags=["Health"], response_model=StandardResponse[dict])
 async def root():
-    return {
-        "success": True,
-        "message": "API PSS Core en ligne",
-        "data": {
+    return StandardResponse(
+        success=True,
+        message="API PSS Core en ligne",
+        data={
             "service": "PSS Core API",
             "version": "1.0.0",
             "status": "operational",
             "docs": "/docs",
-        },
-        "errors": None,
-        "meta": None
-    }
+        }
+    )
 
 
-@app.get("/health", tags=["Health"])
+@app.get("/health", tags=["Health"], response_model=StandardResponse[dict])
 async def health_check():
     """Liveness + readiness probe."""
     redis_ok = False
@@ -151,14 +151,12 @@ async def health_check():
     except Exception:
         pass
 
-    return {
-        "success": redis_ok,
-        "message": "Health check" if redis_ok else "Health check partiel",
-        "data": {
+    return StandardResponse(
+        success=redis_ok,
+        message="Health check" if redis_ok else "Health check partiel",
+        data={
             "status": "healthy" if redis_ok else "degraded",
             "redis": "ok" if redis_ok else "unavailable",
             "environment": settings.environment,
-        },
-        "errors": None,
-        "meta": None
-    }
+        }
+    )

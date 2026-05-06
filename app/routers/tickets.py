@@ -31,21 +31,24 @@ async def get_tickets(
     if not tickets:
         raise HTTPException(404, "Aucun billet trouvé — PNR non ticketed ?")
 
+    data_out = [
+        TicketOut(
+            id=t.id,
+            ticket_number=t.ticket_number,
+            pnr=pnr_code,
+            passenger_id=t.passenger_id,
+            booking_item_id=t.booking_item_id,
+            status=t.status,
+            issued_at=t.issued_at,
+        )
+        for t in tickets
+    ]
+
     return StandardResponse(
         success=True,
         message="Billets récupérés avec succès",
-        data=[
-            TicketOut(
-                id=t.id,
-                ticket_number=t.ticket_number,
-                pnr=pnr_code,
-                passenger_id=t.passenger_id,
-                booking_item_id=t.booking_item_id,
-                status=t.status,
-                issued_at=t.issued_at,
-            )
-            for t in tickets
-        ]
+        data=data_out,
+        meta={"count": len(data_out)}
     )
 
 

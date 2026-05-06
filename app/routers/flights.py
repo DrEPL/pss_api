@@ -70,7 +70,12 @@ async def search_flights(
     flights = result.scalars().unique().all()
 
     if not flights:
-        return []
+        return StandardResponse(
+            success=True, 
+            message="Aucun vol trouvé", 
+            data=[], 
+            meta={"count": 0}
+        )
 
     # 2. Pré-charger les fare_rules pour toutes les compagnies & classes demandées
     #    → on prend la règle la plus flexible (fare_class='Y' / 'J' / 'F' / 'W')

@@ -34,7 +34,12 @@ async def list_airports(
     
     result = await db.execute(query)
     data = result.scalars().all()
-    return StandardResponse(success=True, message="Aéroports récupérés", data=data)
+    return StandardResponse(
+        success=True, 
+        message="Aéroports récupérés", 
+        data=data, 
+        meta={"count": len(data), "filters": {"country": country, "city": city}}
+    )
 
 
 @router.get(

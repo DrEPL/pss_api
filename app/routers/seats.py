@@ -207,6 +207,12 @@ async def get_seat_map(
                 "occupied": occupied,
             },
             "seats": seat_list,
+        },
+        meta={
+            "total_seats": total,
+            "available": available,
+            "locked": locked,
+            "occupied": occupied
         }
     )
 

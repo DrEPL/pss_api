@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Optional
@@ -12,6 +12,61 @@ from schemas.responses import StandardResponse
 from services.pss_service import create_booking
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
+
+
+@router.get(
+    "", 
+    response_model=StandardResponse[list[BookingOut]],
+    summary="Lister mes réservations",
+    response_description="Liste des PNR créés par l'utilisateur connecté"
+)
+async def list_bookings(
+    skip: int = Query(0, ge=0, description="Nombre de résultats à sauter"),
+    limit: int = Query(50, ge=1, le=100, description="Nombre maximum de résultats"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Retourne la liste paginée des réservations (PNR) créées par l'utilisateur authentifié.
+    
+    - **skip**: (Optionnel) Nombre d'enregistrements à ignorer (pagination).
+    - **limit**: (Optionnel) Nombre maximum d'enregistrements à retourner (max 100).
+    """
+    query = (
+        select(PNR)
+        .where(PNR.user_id == current_user.id)
+        .order_by(PNR.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+    result = await db.execute(query)
+    pnrs = result.scalars().all()
+    
+    output = []
+    for pnr in pnrs:
+        pax_result = await db.execute(select(Passenger).where(Passenger.pnr_id == pnr.id))
+        passengers = pax_result.scalars().all()
+        
+        output.append(BookingOut(
+            pnr=pnr.pnr_code,
+            status=pnr.status,
+            type_trip=pnr.type_trip,
+            cabin_class=pnr.cabin_class,
+            currency=pnr.currency,
+            base_amount=float(pnr.base_amount),
+            tax_amount=float(pnr.tax_amount),
+            total_amount=float(pnr.total_amount),
+            hold_expires_at=pnr.hold_expires_at,
+            passengers=[PassengerOut.model_validate(p) for p in passengers],
+            created_at=pnr.created_at,
+        ))
+    
+    return StandardResponse(
+        success=True, 
+        message="Réservations récupérées", 
+        data=output, 
+        meta={"count": len(output), "skip": skip, "limit": limit}
+    )
 
 
 @router.post(

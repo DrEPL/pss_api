@@ -220,16 +220,18 @@ async def get_payment_status(
         select(Payment).where(Payment.pnr_id == pnr.id)
     )
     payments = pay_result.scalars().all()
+    payments_data = [
+        {"id": p.id, "amount": float(p.amount), "currency": p.currency,
+         "status": p.status, "created_at": p.created_at}
+        for p in payments
+    ]
     return StandardResponse(
         success=True,
         message="Statut de paiement récupéré avec succès",
         data={
             "pnr": pnr_code,
             "pnr_status": pnr.status,
-            "payments": [
-                {"id": p.id, "amount": float(p.amount), "currency": p.currency,
-                 "status": p.status, "created_at": p.created_at}
-                for p in payments
-            ]
-        }
+            "payments": payments_data
+        },
+        meta={"count": len(payments_data)}
     )
