@@ -8,6 +8,7 @@ from core.security import get_current_user
 from models.user import User
 from models.pss import PNR, Passenger
 from schemas.pss import BookingCreate, BookingOut, PassengerOut
+from schemas.responses import StandardResponse
 from services.pss_service import create_booking
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
@@ -15,7 +16,7 @@ router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
 @router.post(
     "", 
-    response_model=BookingOut, 
+    response_model=StandardResponse[BookingOut], 
     status_code=201, 
     summary="Créer un PNR (Réservation)",
     response_description="Le PNR créé avec son statut initial et la liste des passagers",
@@ -65,7 +66,7 @@ async def create_booking_endpoint(
     pax_result = await db.execute(select(Passenger).where(Passenger.pnr_id == pnr.id))
     passengers = pax_result.scalars().all()
 
-    return BookingOut(
+    data = BookingOut(
         pnr=pnr.pnr_code,
         status=pnr.status,
         type_trip=pnr.type_trip,
@@ -78,11 +79,12 @@ async def create_booking_endpoint(
         passengers=[PassengerOut.model_validate(p) for p in passengers],
         created_at=pnr.created_at,
     )
+    return StandardResponse(success=True, message="Réservation créée avec succès", data=data)
 
 
 @router.get(
     "/{pnr_code}", 
-    response_model=BookingOut,
+    response_model=StandardResponse[BookingOut],
     summary="Récupérer un PNR",
     response_description="Les détails complets du PNR, y compris son statut de paiement et d'expiration",
     responses={
@@ -107,7 +109,7 @@ async def get_booking(
     pax_result = await db.execute(select(Passenger).where(Passenger.pnr_id == pnr.id))
     passengers = pax_result.scalars().all()
 
-    return BookingOut(
+    data = BookingOut(
         pnr=pnr.pnr_code,
         status=pnr.status,
         type_trip=pnr.type_trip,
@@ -120,11 +122,13 @@ async def get_booking(
         passengers=[PassengerOut.model_validate(p) for p in passengers],
         created_at=pnr.created_at,
     )
+    return StandardResponse(success=True, message="Réservation récupérée", data=data)
 
 
 @router.delete(
     "/{pnr_code}", 
-    status_code=204, 
+    response_model=StandardResponse,
+    status_code=200, 
     summary="Annuler un PNR",
     responses={
         400: {"description": "Un PNR dont les billets sont émis (TICKETED) ne peut pas être annulé par cette API basique."},
@@ -161,3 +165,5 @@ async def cancel_booking(
 
     redis = await get_redis()
     await redis.delete(RedisKeys.pnr_hold(pnr_code.upper()))
+
+    return StandardResponse(success=True, message="Réservation annulée avec succès")

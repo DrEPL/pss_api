@@ -7,11 +7,12 @@ from core.security import get_current_user
 from models.user import User
 from models.pss import Ticket, PNR, PNRStatus
 from schemas.pss import TicketOut
+from schemas.responses import StandardResponse
 
 router = APIRouter(prefix="/tickets", tags=["Tickets"])
 
 
-@router.get("/{pnr_code}", response_model=list[TicketOut], summary="Billets d'un PNR")
+@router.get("/{pnr_code}", response_model=StandardResponse[list[TicketOut]], summary="Billets d'un PNR")
 async def get_tickets(
     pnr_code: str,
     db: AsyncSession = Depends(get_db),
@@ -30,21 +31,25 @@ async def get_tickets(
     if not tickets:
         raise HTTPException(404, "Aucun billet trouvé — PNR non ticketed ?")
 
-    return [
-        TicketOut(
-            id=t.id,
-            ticket_number=t.ticket_number,
-            pnr=pnr_code,
-            passenger_id=t.passenger_id,
-            booking_item_id=t.booking_item_id,
-            status=t.status,
-            issued_at=t.issued_at,
-        )
-        for t in tickets
-    ]
+    return StandardResponse(
+        success=True,
+        message="Billets récupérés avec succès",
+        data=[
+            TicketOut(
+                id=t.id,
+                ticket_number=t.ticket_number,
+                pnr=pnr_code,
+                passenger_id=t.passenger_id,
+                booking_item_id=t.booking_item_id,
+                status=t.status,
+                issued_at=t.issued_at,
+            )
+            for t in tickets
+        ]
+    )
 
 
-@router.post("/issue/{pnr_code}", summary="Émettre les billets manuellement (admin)")
+@router.post("/issue/{pnr_code}", summary="Émettre les billets manuellement (admin)", response_model=StandardResponse[dict])
 async def issue_tickets_manual(
     pnr_code: str,
     db: AsyncSession = Depends(get_db),
@@ -75,9 +80,13 @@ async def issue_tickets_manual(
     from services.pss_service import issue_tickets
     tickets = await issue_tickets(pnr, payment, db)
 
-    return {
-        "pnr": pnr_code,
-        "status": "TICKETED",
-        "tickets_issued": len(tickets),
-        "ticket_numbers": [t.ticket_number for t in tickets],
-    }
+    return StandardResponse(
+        success=True,
+        message="Billets émis avec succès",
+        data={
+            "pnr": pnr_code,
+            "status": "TICKETED",
+            "tickets_issued": len(tickets),
+            "ticket_numbers": [t.ticket_number for t in tickets],
+        }
+    )

@@ -13,6 +13,7 @@ from core.redis_client import get_redis, RedisKeys
 from models.user import User
 from models.pss import PNR, Payment, PNRStatus, PaymentStatus
 from schemas.pss import PaymentInitRequest, PaymentIntentOut
+from schemas.responses import StandardResponse
 from services.pss_service import create_payment_intent, issue_tickets
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
@@ -21,7 +22,7 @@ stripe.api_key = settings.stripe_secret_key
 
 @router.post(
     "/init", 
-    response_model=PaymentIntentOut, 
+    response_model=StandardResponse[PaymentIntentOut], 
     status_code=201,
     summary="Créer un Payment Intent (Paiement)",
     response_description="Le client secret Stripe et l'identifiant du paiement interne",
@@ -55,13 +56,17 @@ async def init_payment(
     if cached:
         client_secret = json.loads(cached).get("client_secret")
 
-    return PaymentIntentOut(
-        payment_id=payment.id,
-        payment_intent_id=payment.provider_intent_id or "",
-        client_secret=client_secret,
-        amount=float(payment.amount),
-        currency=payment.currency,
-        status=payment.status,
+    return StandardResponse(
+        success=True,
+        message="Payment intent créé avec succès",
+        data=PaymentIntentOut(
+            payment_id=payment.id,
+            payment_intent_id=payment.provider_intent_id or "",
+            client_secret=client_secret,
+            amount=float(payment.amount),
+            currency=payment.currency,
+            status=payment.status,
+        )
     )
 
 
@@ -115,7 +120,11 @@ async def stripe_webhook(
         # Unhandled event type, acknowledge
         pass
 
-    return {"received": True, "event": event_type}
+    return StandardResponse(
+        success=True,
+        message="Webhook traité avec succès",
+        data={"received": True, "event": event_type}
+    )
 
 
 async def _handle_payment_success(data: dict, db: AsyncSession):
@@ -191,6 +200,7 @@ async def _handle_payment_failed(data: dict, db: AsyncSession):
 @router.get(
     "/{pnr_code}", 
     summary="Statut de paiement d'un PNR",
+    response_model=StandardResponse[dict],
     response_description="L'état du PNR et la liste de ses tentatives de paiement",
     responses={
         404: {"description": "PNR introuvable"}
@@ -210,12 +220,16 @@ async def get_payment_status(
         select(Payment).where(Payment.pnr_id == pnr.id)
     )
     payments = pay_result.scalars().all()
-    return {
-        "pnr": pnr_code,
-        "pnr_status": pnr.status,
-        "payments": [
-            {"id": p.id, "amount": float(p.amount), "currency": p.currency,
-             "status": p.status, "created_at": p.created_at}
-            for p in payments
-        ]
-    }
+    return StandardResponse(
+        success=True,
+        message="Statut de paiement récupéré avec succès",
+        data={
+            "pnr": pnr_code,
+            "pnr_status": pnr.status,
+            "payments": [
+                {"id": p.id, "amount": float(p.amount), "currency": p.currency,
+                 "status": p.status, "created_at": p.created_at}
+                for p in payments
+            ]
+        }
+    )

@@ -37,7 +37,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-pss_pass}
       - POSTGRES_DB=${POSTGRES_DB:-pss_db}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - pss_postgres_data:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
     ports:
       - "5432:5432"
@@ -126,7 +126,7 @@ services:
       - monitoring
 
 volumes:
-  postgres_data:
+  pss_postgres_data:
     driver: local
   redis_data:
     driver: local

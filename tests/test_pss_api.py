@@ -19,7 +19,7 @@ def anyio_backend():
 @pytest_asyncio.fixture
 async def client():
     """Async test client with mocked DB and Redis."""
-    from main import app
+    from app.main import app
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
 
@@ -82,7 +82,7 @@ class TestAuth:
     @pytest.mark.asyncio
     async def test_register_user(self, client):
         response = await client.post("/auth/register", json={
-            "email": "test@pss.local",
+            "email": "test@example.com",
             "username": "testuser",
             "password": "securepass123",
             "full_name": "Test User",
@@ -132,7 +132,7 @@ class TestFlightSearch:
             headers={"Authorization": f"Bearer {token}"},
         )
         assert response.status_code == 200
-        assert isinstance(response.json(), list)
+        assert isinstance(response.json()["data"], list)
 
 
 # ── Test: Booking Flow ─────────────────────────────────────────────────────────
@@ -198,7 +198,7 @@ class TestPayment:
             headers={"Content-Type": "application/json"},
         )
         assert response.status_code == 200
-        assert response.json().get("received") is True
+        assert response.json()["data"].get("received") is True
 
     @pytest.mark.asyncio
     async def test_webhook_failed_event(self, client):
@@ -254,7 +254,7 @@ class TestAirports:
             headers={"Authorization": f"Bearer {token}"}
         )
         assert response.status_code == 200
-        assert isinstance(response.json(), list)
+        assert isinstance(response.json()["data"], list)
 
     @pytest.mark.asyncio
     async def test_get_airport_details(self, client):
@@ -270,7 +270,7 @@ class TestAirports:
         )
         assert response.status_code in (200, 404)
         if response.status_code == 200:
-            assert response.json()["iata_code"] == "CDG"
+            assert response.json()["data"]["iata_code"] == "CDG"
 
 
 # ── Test: Health ────────────────────────────────────────────────────────────────
@@ -280,11 +280,11 @@ class TestHealth:
     async def test_root_endpoint(self, client):
         response = await client.get("/")
         assert response.status_code == 200
-        data = response.json()
+        data = response.json()["data"]
         assert data["service"] == "PSS Core API"
 
     @pytest.mark.asyncio
     async def test_health_endpoint(self, client):
         response = await client.get("/health")
         assert response.status_code == 200
-        assert "status" in response.json()
+        assert "status" in response.json()["data"]

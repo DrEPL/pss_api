@@ -34,6 +34,7 @@ class Aircraft(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     total_seats: Mapped[int] = mapped_column(Integer, nullable=False)
     economy_seats: Mapped[int] = mapped_column(Integer, default=0)
+    premium_eco_seats: Mapped[int] = mapped_column(Integer, default=0)
     business_seats: Mapped[int] = mapped_column(Integer, default=0)
     first_seats: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
@@ -89,6 +90,31 @@ class CabinClass(str, enum.Enum):
     First = "First"
 
 
+class SeatStatus(str, enum.Enum):
+    AVAILABLE = "AVAILABLE"
+    LOCKED = "LOCKED"
+    OCCUPIED = "OCCUPIED"
+    BLOCKED = "BLOCKED"
+
+
+class FareRule(Base):
+    __tablename__ = "fare_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    fare_class: Mapped[str] = mapped_column(String(1), nullable=False)
+    cabin_class: Mapped[str] = mapped_column(SAEnum(CabinClass, name="cabin_class"), nullable=False)
+    airline_code: Mapped[str] = mapped_column(String(2), nullable=False)
+    refundable: Mapped[bool] = mapped_column(Boolean, default=False)
+    change_fee: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    no_show_fee: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    baggage_allowance: Mapped[int] = mapped_column(Integer, default=1)
+    baggage_weight_kg: Mapped[int] = mapped_column(Integer, default=23)
+    child_discount_pct: Mapped[float] = mapped_column(Numeric(5, 2), default=0)
+    infant_flat_fee: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    description: Mapped[Optional[str]] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class PNR(Base):
     __tablename__ = "pnr"
 
@@ -98,7 +124,7 @@ class PNR(Base):
     type_trip: Mapped[str] = mapped_column(SAEnum(TripType, name="trip_type"), nullable=False)
     status: Mapped[str] = mapped_column(SAEnum(PNRStatus, name="pnr_status"), default="HELD")
     cabin_class: Mapped[str] = mapped_column(SAEnum(CabinClass, name="cabin_class"), default="Economy")
-    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    currency: Mapped[str] = mapped_column(String(3), default="XOF")
     base_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
     tax_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
     total_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
@@ -215,18 +241,51 @@ class Flight(Base):
     arrival_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     aircraft_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("aircraft.id"))
     status: Mapped[str] = mapped_column(String(20), default="SCHEDULED")
+    # Economy
     eco_capacity: Mapped[int] = mapped_column(Integer, default=0)
     eco_available: Mapped[int] = mapped_column(Integer, default=0)
-    eco_base_price: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    eco_base_price: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    # Premium Economy
+    premium_eco_capacity: Mapped[int] = mapped_column(Integer, default=0)
+    premium_eco_available: Mapped[int] = mapped_column(Integer, default=0)
+    premium_eco_base_price: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    # Business
     biz_capacity: Mapped[int] = mapped_column(Integer, default=0)
     biz_available: Mapped[int] = mapped_column(Integer, default=0)
-    biz_base_price: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    biz_base_price: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    # First
     first_capacity: Mapped[int] = mapped_column(Integer, default=0)
     first_available: Mapped[int] = mapped_column(Integer, default=0)
-    first_base_price: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    first_base_price: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     origin_airport: Mapped["Airport"] = relationship("Airport", foreign_keys=[origin])
     destination_airport: Mapped["Airport"] = relationship("Airport", foreign_keys=[destination])
     aircraft: Mapped[Optional["Aircraft"]] = relationship("Aircraft")
+    seats: Mapped[list["Seat"]] = relationship("Seat", back_populates="flight", cascade="all, delete-orphan")
+
+
+class Seat(Base):
+    __tablename__ = "seats"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    flight_id: Mapped[int] = mapped_column(Integer, ForeignKey("flights.id", ondelete="CASCADE"), nullable=False)
+    seat_number: Mapped[str] = mapped_column(String(5), nullable=False)
+    row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    seat_letter: Mapped[str] = mapped_column(String(1), nullable=False)
+    cabin_class: Mapped[str] = mapped_column(SAEnum(CabinClass, name="cabin_class"), nullable=False)
+    is_window: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_aisle: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_middle: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_extra_legroom: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_blocked: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(
+        SAEnum(SeatStatus, name="seat_status"), default=SeatStatus.AVAILABLE.value
+    )
+    locked_by_pnr: Mapped[Optional[str]] = mapped_column(String(10))
+    locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    flight: Mapped["Flight"] = relationship("Flight", back_populates="seats")

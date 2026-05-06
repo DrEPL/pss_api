@@ -8,11 +8,12 @@ from core.security import get_current_user
 from models.user import User
 from models.pss import Airport
 from schemas.pss import AirportOut
+from schemas.responses import StandardResponse
 
 router = APIRouter(prefix="/airports", tags=["Airports"])
 
 
-@router.get("", response_model=list[AirportOut], summary="Lister les aéroports", response_description="Liste de tous les aéroports correspondants")
+@router.get("", response_model=StandardResponse[list[AirportOut]], summary="Lister les aéroports", response_description="Liste de tous les aéroports correspondants")
 async def list_airports(
     country: Optional[str] = None,
     city: Optional[str] = None,
@@ -32,12 +33,13 @@ async def list_airports(
         query = query.where(Airport.city.ilike(f"%{city}%"))
     
     result = await db.execute(query)
-    return result.scalars().all()
+    data = result.scalars().all()
+    return StandardResponse(success=True, message="Aéroports récupérés", data=data)
 
 
 @router.get(
     "/{iata_code}", 
-    response_model=AirportOut, 
+    response_model=StandardResponse[AirportOut], 
     summary="Détails d'un aéroport",
     response_description="Les informations complètes de l'aéroport",
     responses={
@@ -60,4 +62,4 @@ async def get_airport(
     if not airport:
         raise HTTPException(status_code=404, detail="Aéroport introuvable")
     
-    return airport
+    return StandardResponse(success=True, message="Aéroport trouvé", data=airport)

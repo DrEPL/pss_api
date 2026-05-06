@@ -11,13 +11,14 @@ from core.security import (
 )
 from models.user import User
 from schemas.pss import UserCreate, TokenResponse, UserOut
+from schemas.responses import StandardResponse
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
 @router.post(
     "/register", 
-    response_model=UserOut, 
+    response_model=StandardResponse[UserOut], 
     status_code=201, 
     summary="Créer un compte agent",
     response_description="Les informations du nouvel utilisateur créé",
@@ -46,7 +47,8 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
     db.add(user)
     await db.commit()
     await db.refresh(user)
-    return UserOut.model_validate(user)
+    data = UserOut.model_validate(user)
+    return StandardResponse(success=True, message="Utilisateur créé avec succès", data=data)
 
 
 @router.post(
@@ -84,14 +86,16 @@ async def login(
     refresh_token = create_refresh_token({"sub": str(user.id)})
 
     from core.config import settings
-    return TokenResponse(
+    token_data = TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         token_type="bearer",
         expires_in=settings.access_token_expire_minutes * 60,
     )
+    return token_data
 
 
-@router.get("/me", response_model=UserOut, summary="Profil utilisateur courant")
+@router.get("/me", response_model=StandardResponse[UserOut], summary="Profil utilisateur courant")
 async def get_me(current_user: User = Depends(get_current_user)):
-    return UserOut.model_validate(current_user)
+    data = UserOut.model_validate(current_user)
+    return StandardResponse(success=True, message="Profil utilisateur récupéré", data=data)

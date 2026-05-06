@@ -7,10 +7,10 @@ from datetime import datetime, timedelta, timezone
 from core.database import get_db
 from core.security import get_current_user
 from core.redis_client import get_redis, RedisKeys
-from core.config import settings
 from models.user import User
-from models.pss import PNR, BookingItem, Passenger
+from models.pss import PNR, BookingItem, Passenger, Flight, Seat, CabinClass
 from schemas.pss import SeatAssignRequest
+from schemas.responses import StandardResponse
 
 router = APIRouter(prefix="/seats", tags=["Seats"])
 
@@ -18,13 +18,14 @@ SEAT_LOCK_TTL = 900  # 15 min lock while user selects seat
 
 
 @router.patch(
-    "/assign", 
+    "/assign",
     summary="Assigner un siège à un passager",
+    response_model=StandardResponse[dict],
     response_description="Confirmation de l'assignation temporaire du siège (Lock Redis)",
     responses={
         404: {"description": "PNR introuvable ou passager non trouvé pour ce vol"},
-        409: {"description": "Siège déjà réservé et verrouillé par une autre session"}
-    }
+        409: {"description": "Siège déjà réservé et verrouillé par une autre session"},
+    },
 )
 async def assign_seat(
     req: SeatAssignRequest,
@@ -58,6 +59,21 @@ async def assign_seat(
     if not booking_item:
         raise HTTPException(404, "Segment de réservation introuvable pour ce passager")
 
+    # Vérifier que le siège existe dans la DB pour ce vol/classe
+    seat_result = await db.execute(
+        select(Seat).where(
+            Seat.flight_id == booking_item.flight_id,
+            Seat.seat_number == req.seat_number,
+            Seat.cabin_class == booking_item.cabin_class,
+        )
+    )
+    seat = seat_result.scalar_one_or_none()
+    if not seat:
+        raise HTTPException(404, f"Siège {req.seat_number} introuvable pour ce vol/classe")
+
+    if seat.status == "OCCUPIED":
+        raise HTTPException(409, f"Le siège {req.seat_number} est définitivement occupé")
+
     # Redis distributed lock on seat
     seat_key = RedisKeys.seat_lock(booking_item.flight_id, req.seat_number)
     redis = await get_redis()
@@ -78,27 +94,31 @@ async def assign_seat(
             if current_data.get("pnr") != req.pnr:
                 raise HTTPException(
                     409,
-                    f"Le siège {req.seat_number} est déjà réservé par un autre voyageur"
+                    f"Le siège {req.seat_number} est déjà réservé par un autre voyageur",
                 )
 
-    return {
-        "pnr": req.pnr,
-        "passenger_id": req.passenger_id,
-        "segment_index": req.segment_index,
-        "seat_number": req.seat_number,
-        "locked_until": (datetime.now(timezone.utc) + timedelta(seconds=SEAT_LOCK_TTL)).isoformat(),
-        "status": "LOCKED",
-        "message": f"Siège {req.seat_number} réservé temporairement",
-    }
+    return StandardResponse(
+        success=True,
+        message=f"Siège {req.seat_number} réservé temporairement",
+        data={
+            "pnr": req.pnr,
+            "passenger_id": req.passenger_id,
+            "segment_index": req.segment_index,
+            "seat_number": req.seat_number,
+            "locked_until": (datetime.now(timezone.utc) + timedelta(seconds=SEAT_LOCK_TTL)).isoformat(),
+            "status": "LOCKED",
+        }
+    )
 
 
 @router.get(
-    "/{flight_id}/map", 
-    summary="Plan de cabine d'un vol",
-    response_description="Le plan de la cabine avec l'état actuel de chaque siège (AVAILABLE, LOCKED, OCCUPIED)",
+    "/{flight_id}/map",
+    summary="Plan de cabine dynamique d'un vol",
+    response_model=StandardResponse[dict],
+    response_description="Plan de cabine avec l'état réel de chaque siège (AVAILABLE, LOCKED, OCCUPIED, BLOCKED)",
     responses={
-        404: {"description": "Vol introuvable"}
-    }
+        404: {"description": "Vol introuvable ou sièges non encore générés"},
+    },
 )
 async def get_seat_map(
     flight_id: int,
@@ -107,50 +127,131 @@ async def get_seat_map(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Retourne le plan de cabine d'un vol avec disponibilité des sièges.
-    Les sièges verrouillés par Redis sont marqués LOCKED.
+    Retourne le plan de cabine **réel** d'un vol à partir de la table `seats`.
+
+    - Les sièges sont générés automatiquement via `generate_seats_for_flight()`
+      lors du seed ou via l'endpoint admin.
+    - Les verrous Redis sont superposés en temps réel (`LOCKED`).
+    - Statuts possibles : `AVAILABLE`, `LOCKED`, `OCCUPIED`, `BLOCKED`.
     """
-    from models.pss import Flight
-    result = await db.execute(select(Flight).where(Flight.id == flight_id))
-    flight = result.scalar_one_or_none()
+    # Vérifier que le vol existe
+    flight_result = await db.execute(select(Flight).where(Flight.id == flight_id))
+    flight = flight_result.scalar_one_or_none()
     if not flight:
         raise HTTPException(404, "Vol introuvable")
 
-    # Generate mock seat map (in production: query seats table)
+    # Valider la cabin_class
+    try:
+        cabin_enum = CabinClass(cabin_class)
+    except ValueError:
+        raise HTTPException(400, f"Classe cabine invalide : {cabin_class}. Valeurs : Economy, PremiumEconomy, Business, First")
+
+    # Récupérer les sièges depuis la base de données
+    seats_result = await db.execute(
+        select(Seat).where(
+            Seat.flight_id == flight_id,
+            Seat.cabin_class == cabin_enum.value,
+        ).order_by(Seat.row_number, Seat.seat_letter)
+    )
+    seats = seats_result.scalars().all()
+
+    if not seats:
+        raise HTTPException(
+            404,
+            f"Aucun siège trouvé pour le vol {flight_id} en classe {cabin_class}. "
+            "Appelez POST /admin/flights/{flight_id}/generate-seats pour initialiser le plan.",
+        )
+
+    # Superposer les verrous Redis en temps réel
     redis = await get_redis()
-    seat_map = _generate_mock_seat_map(flight_id, cabin_class)
+    seat_list = []
+    for seat in seats:
+        status = seat.status  # valeur DB : AVAILABLE / OCCUPIED / BLOCKED
 
-    # Check Redis for locked seats
-    for seat in seat_map:
-        key = RedisKeys.seat_lock(flight_id, seat["seat_number"])
-        lock = await redis.get(key)
-        if lock:
-            seat["status"] = "LOCKED"
+        if status == "AVAILABLE":
+            # Vérifier si un verrou Redis actif existe
+            key = RedisKeys.seat_lock(flight_id, seat.seat_number)
+            lock = await redis.get(key)
+            if lock:
+                status = "LOCKED"
 
-    return {
-        "flight_id": flight_id,
-        "flight_number": flight.flight_number,
-        "cabin_class": cabin_class,
-        "seats": seat_map,
-    }
+        seat_list.append({
+            "seat_number": seat.seat_number,
+            "row_number": seat.row_number,
+            "seat_letter": seat.seat_letter,
+            "cabin_class": seat.cabin_class,
+            "is_window": seat.is_window,
+            "is_aisle": seat.is_aisle,
+            "is_middle": seat.is_middle,
+            "is_extra_legroom": seat.is_extra_legroom,
+            "is_blocked": seat.is_blocked,
+            "status": status,
+        })
+
+    total = len(seat_list)
+    available = sum(1 for s in seat_list if s["status"] == "AVAILABLE")
+    locked = sum(1 for s in seat_list if s["status"] == "LOCKED")
+    occupied = sum(1 for s in seat_list if s["status"] == "OCCUPIED")
+
+    return StandardResponse(
+        success=True,
+        message="Plan de cabine récupéré avec succès",
+        data={
+            "flight_id": flight_id,
+            "flight_number": flight.flight_number,
+            "cabin_class": cabin_class,
+            "summary": {
+                "total_seats": total,
+                "available": available,
+                "locked": locked,
+                "occupied": occupied,
+            },
+            "seats": seat_list,
+        }
+    )
 
 
-def _generate_mock_seat_map(flight_id: int, cabin_class: str) -> list[dict]:
-    """Generate a mock seat map for demonstration."""
-    rows = range(1, 31) if cabin_class == "Economy" else range(1, 8)
-    letters = ["A", "B", "C", "D", "E", "F"]
-    seats = []
-    for row in rows:
-        for letter in letters:
-            seats.append({
-                "seat_number": f"{row}{letter}",
-                "row_number": row,
-                "seat_letter": letter,
-                "cabin_class": cabin_class,
-                "is_window": letter in ("A", "F"),
-                "is_aisle": letter in ("C", "D"),
-                "is_middle": letter in ("B", "E"),
-                "is_extra_legroom": row in (1, 14, 15),
-                "status": "AVAILABLE",
-            })
-    return seats
+@router.post(
+    "/admin/flights/{flight_id}/generate-seats",
+    summary="[Admin] Générer le plan de sièges d'un vol",
+    response_model=StandardResponse[dict],
+    response_description="Nombre de sièges générés",
+    responses={
+        404: {"description": "Vol introuvable"},
+        403: {"description": "Accès réservé aux administrateurs"},
+    },
+)
+async def generate_seats(
+    flight_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Génère (ou régénère) le plan de sièges d'un vol à partir de la configuration
+    de l'avion associé. Appelle la fonction SQL `generate_seats_for_flight()`.
+
+    **Idempotent** : supprime et recrée les sièges existants.
+    ⚠️ Réservé aux administrateurs.
+    """
+    if not current_user.is_admin:
+        raise HTTPException(403, "Accès réservé aux administrateurs")
+
+    flight_result = await db.execute(select(Flight).where(Flight.id == flight_id))
+    flight = flight_result.scalar_one_or_none()
+    if not flight:
+        raise HTTPException(404, "Vol introuvable")
+
+    from sqlalchemy import text
+    result = await db.execute(text("SELECT generate_seats_for_flight(:fid)"), {"fid": flight_id})
+    count = result.scalar()
+    await db.commit()
+
+    return StandardResponse(
+        success=True,
+        message=f"{count} sièges générés pour le vol {flight.flight_number}",
+        data={
+            "flight_id": flight_id,
+            "flight_number": flight.flight_number,
+            "seats_generated": count,
+        }
+    )

@@ -75,10 +75,29 @@ class FlightSearchParams(BaseModel):
     origin: str = Field(..., min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
     destination: str = Field(..., min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
     date: date
-    cabin_class: CabinClass = CabinClass.Economy
+    cabin_classes: list[CabinClass] = Field(default=[CabinClass.Economy])
     adults: int = Field(1, ge=1, le=9)
     children: int = Field(0, ge=0, le=8)
     infants: int = Field(0, ge=0, le=4)
+
+    @field_validator("cabin_classes", mode="before")
+    @classmethod
+    def parse_cabin_classes(cls, v):
+        """Accepte 'Economy,Business' (str CSV) ou une liste."""
+        if isinstance(v, str):
+            return [c.strip() for c in v.split(",") if c.strip()]
+        return v
+
+
+class CabinOffer(BaseModel):
+    """Offre tarifaire pour une classe de cabine donnée."""
+    cabin_class: str
+    available_seats: int
+    price_per_adult: float
+    price_per_child: float
+    price_per_infant: float
+    total_price: float   # ADT*p_adt + CHD*p_chd + INF*p_inf
+    currency: str = "XOF"
 
 
 class FlightOut(BaseModel):
@@ -90,13 +109,8 @@ class FlightOut(BaseModel):
     departure_time: datetime
     arrival_time: datetime
     duration_minutes: int
-    cabin_class: str
-    available_seats: int
-    price_per_adult: float
-    price_per_child: float
-    price_per_infant: float
-    currency: str = "EUR"
     status: str
+    offers: list[CabinOffer]  # une offre par classe disponible
 
     # Nested reference data
     origin_airport: Optional[AirportOut] = None

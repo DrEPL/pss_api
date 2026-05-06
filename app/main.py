@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from prometheus_fastapi_instrumentator import Instrumentator
 import structlog
 import time
@@ -85,11 +87,28 @@ async def add_process_time_header(request: Request, call_next):
     return response
 
 
-# Global exception handler
+# Global exception handlers
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"success": False, "message": str(exc.detail), "data": None, "errors": exc.detail, "meta": None}
+    )
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={"success": False, "message": "Erreur de validation des données", "data": None, "errors": exc.errors(), "meta": None}
+    )
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     logger.error("Unhandled exception", path=request.url.path, error=str(exc))
-    return JSONResponse(status_code=500, content={"detail": "Erreur interne du serveur"})
+    return JSONResponse(
+        status_code=500, 
+        content={"success": False, "message": "Erreur interne du serveur", "data": None, "errors": str(exc), "meta": None}
+    )
 
 
 # Prometheus metrics
@@ -108,10 +127,16 @@ app.include_router(airports.router)
 @app.get("/", tags=["Health"])
 async def root():
     return {
-        "service": "PSS Core API",
-        "version": "1.0.0",
-        "status": "operational",
-        "docs": "/docs",
+        "success": True,
+        "message": "API PSS Core en ligne",
+        "data": {
+            "service": "PSS Core API",
+            "version": "1.0.0",
+            "status": "operational",
+            "docs": "/docs",
+        },
+        "errors": None,
+        "meta": None
     }
 
 
@@ -127,7 +152,13 @@ async def health_check():
         pass
 
     return {
-        "status": "healthy" if redis_ok else "degraded",
-        "redis": "ok" if redis_ok else "unavailable",
-        "environment": settings.environment,
+        "success": redis_ok,
+        "message": "Health check" if redis_ok else "Health check partiel",
+        "data": {
+            "status": "healthy" if redis_ok else "degraded",
+            "redis": "ok" if redis_ok else "unavailable",
+            "environment": settings.environment,
+        },
+        "errors": None,
+        "meta": None
     }
