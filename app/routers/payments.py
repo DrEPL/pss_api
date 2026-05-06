@@ -41,7 +41,7 @@ async def init_payment(
 
     **Payload exemple :**
     ```json
-    {"pnr": "ABC123", "amount": 850.00, "currency": "EUR", "payment_method": "card"}
+    {"pnr": "ABC123", "payment_method": "card"}
     ```
 
     Retourne le `payment_intent_id` et le `client_secret` à utiliser côté client Stripe.js.

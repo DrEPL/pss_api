@@ -155,8 +155,6 @@ class PassengerOut(PassengerCreate):
 
 class SegmentCreate(BaseModel):
     flight_id: int
-    origin: str = Field(..., min_length=3, max_length=3)
-    destination: str = Field(..., min_length=3, max_length=3)
 
 
 class BookingItemOut(BaseModel):
@@ -201,39 +199,20 @@ class BookingCreate(BaseModel):
     @field_validator("segments")
     @classmethod
     def validate_segments(cls, segments, info):
-        """Valide la structure des segments selon le type de voyage."""
+        """Valide le nombre de segments selon le type de voyage."""
         type_trip = info.data.get("type_trip")
         n = len(segments)
 
         if type_trip == TripType.OW:
             if n != 1:
                 raise ValueError("Un vol aller simple (OW) doit avoir exactement 1 segment")
-
         elif type_trip == TripType.RT:
             if n != 2:
                 raise ValueError("Un aller-retour (RT) doit avoir exactement 2 segments")
-            # Le retour doit inverser l'aller
-            if segments[0].destination.upper() != segments[1].origin.upper():
-                raise ValueError(
-                    f"RT invalide : la destination du segment 1 ({segments[0].destination}) "
-                    f"doit être l'origine du segment 2 ({segments[1].origin})"
-                )
-            if segments[0].origin.upper() != segments[1].destination.upper():
-                raise ValueError(
-                    f"RT invalide : l'origine du segment 1 ({segments[0].origin}) "
-                    f"doit être la destination du segment 2 ({segments[1].destination})"
-                )
-
         elif type_trip == TripType.MC:
             if n < 2:
                 raise ValueError("Un voyage multi-villes (MC) doit avoir au moins 2 segments")
-            # Vérifier l'enchâînement des segments
-            for i in range(n - 1):
-                if segments[i].destination.upper() != segments[i + 1].origin.upper():
-                    raise ValueError(
-                        f"MC invalide : la destination du segment {i+1} ({segments[i].destination}) "
-                        f"doit être l'origine du segment {i+2} ({segments[i+1].origin})"
-                    )
+        
         return segments
 
 
@@ -259,8 +238,6 @@ class BookingOut(BaseModel):
 
 class PaymentInitRequest(BaseModel):
     pnr: str = Field(..., min_length=6, max_length=10)
-    amount: float = Field(..., gt=0)
-    currency: str = Field("EUR", min_length=3, max_length=3)
     payment_method: str = Field("card", description="card | bank_transfer | wallet")
     idempotency_key: Optional[str] = None
 

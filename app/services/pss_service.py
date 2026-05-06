@@ -86,6 +86,31 @@ async def create_booking(
             )
         flights.append(flight)
 
+    # 1.b Validation du chaînage des vols selon le type de voyage
+    type_trip_val = booking_data.type_trip.value
+    n = len(flights)
+    if type_trip_val == "RT":
+        if flights[0].destination.upper() != flights[1].origin.upper():
+            raise HTTPException(
+                400,
+                f"RT invalide : la destination du segment 1 ({flights[0].destination}) "
+                f"doit être l'origine du segment 2 ({flights[1].origin})"
+            )
+        if flights[0].origin.upper() != flights[1].destination.upper():
+            raise HTTPException(
+                400,
+                f"RT invalide : l'origine du segment 1 ({flights[0].origin}) "
+                f"doit être la destination du segment 2 ({flights[1].destination})"
+            )
+    elif type_trip_val == "MC":
+        for i in range(n - 1):
+            if flights[i].destination.upper() != flights[i + 1].origin.upper():
+                raise HTTPException(
+                    400,
+                    f"MC invalide : la destination du segment {i+1} ({flights[i].destination}) "
+                    f"doit être l'origine du segment {i+2} ({flights[i+1].origin})"
+                )
+
     # 2. Charger les FareRules pour une tarification cohérente avec /flights/search
     airline_codes = list({f.airline_code for f in flights})
     fr_result = await db.execute(
@@ -187,8 +212,8 @@ async def create_booking(
                 segment_index=seg_idx,
                 cabin_class=cabin_val,
                 fare_class=fare_class,
-                origin=seg.origin.upper(),
-                destination=seg.destination.upper(),
+                origin=flight.origin.upper(),
+                destination=flight.destination.upper(),
                 departure_time=flight.departure_time,
                 arrival_time=flight.arrival_time,
                 fare_amount=fare,
@@ -269,8 +294,8 @@ async def create_payment_intent(
     # Créer le PaymentIntent Stripe (sandbox)
     try:
         zero_decimal_currencies = {"bif", "djf", "jpy", "krw", "pyg", "vnd", "xaf", "xpf", "clp", "gnf", "kmf", "mga", "rwf", "vuv", "xof"}
-        curr_lower = pmt.currency.lower()
-        stripe_amount = int(pmt.amount) if curr_lower in zero_decimal_currencies else int(pmt.amount * 100)
+        curr_lower = pnr.currency.lower()
+        stripe_amount = int(pnr.total_amount) if curr_lower in zero_decimal_currencies else int(pnr.total_amount * 100)
         
         intent = stripe.PaymentIntent.create(
             amount=stripe_amount,
@@ -293,8 +318,8 @@ async def create_payment_intent(
         payment_provider="stripe",
         provider_intent_id=intent_id,
         idempotency_key=pmt.idempotency_key,
-        amount=pmt.amount,
-        currency=pmt.currency,
+        amount=pnr.total_amount,
+        currency=pnr.currency,
         payment_method=pmt.payment_method,
         status=PaymentStatus.PENDING.value,
     )
