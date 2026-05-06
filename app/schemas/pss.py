@@ -75,22 +75,17 @@ class FlightSearchParams(BaseModel):
     origin: str = Field(..., min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
     destination: str = Field(..., min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
     date: date
-    cabin_classes: list[CabinClass] = Field(default=[CabinClass.Economy])
+    cabin_class: Optional[str] = Field(
+        default=None,
+        description="Filtre cabine : 'Economy' (Economy + PremiumEconomy) | 'Business' (Business + First) | absent = toutes classes"
+    )
     adults: int = Field(1, ge=1, le=9)
     children: int = Field(0, ge=0, le=8)
     infants: int = Field(0, ge=0, le=4)
 
-    @field_validator("cabin_classes", mode="before")
-    @classmethod
-    def parse_cabin_classes(cls, v):
-        """Accepte 'Economy,Business' (str CSV) ou une liste."""
-        if isinstance(v, str):
-            return [c.strip() for c in v.split(",") if c.strip()]
-        return v
-
-
 class CabinOffer(BaseModel):
     """Offre tarifaire pour une classe de cabine donnée."""
+    offer_id: str
     cabin_class: str
     available_seats: int
     price_per_adult: float

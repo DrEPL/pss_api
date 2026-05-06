@@ -14,6 +14,7 @@ def run_e2e():
     print_step("1. Health Check")
     res = requests.get(f"{BASE_URL}/health")
     assert res.status_code == 200, f"Health check failed: {res.text}"
+    assert res.json()["success"] is True
     print("Health check OK")
 
     print_step("2. Register & Login")
@@ -43,7 +44,9 @@ def run_e2e():
         "pax_count": 1
     }, headers=headers)
     assert res.status_code == 200, f"Flight search failed: {res.text}"
-    flights = res.json()
+    response_data = res.json()
+    assert response_data["success"] is True
+    flights = response_data["data"]
     assert len(flights) > 0, "No flights found"
     flight_id = flights[0]["id"]
     print(f"Selected flight: {flights[0]['flight_number']} ({flight_id})")
@@ -72,8 +75,10 @@ def run_e2e():
         "contact_phone": "+1234567890"
     }, headers=headers)
     assert res.status_code == 201, f"Booking failed: {res.text}"
-    pnr_data = res.json()
-    pnr_code = pnr_data["pnr_code"]
+    response_data = res.json()
+    assert response_data["success"] is True
+    pnr_data = response_data["data"]
+    pnr_code = pnr_data["pnr"]
     pax_id = pnr_data["passengers"][0]["id"]
     seg_id = pnr_data["segments"][0]["id"]
     print(f"PNR created: {pnr_code}")
@@ -94,7 +99,9 @@ def run_e2e():
         "currency": "EUR"
     }, headers=headers)
     assert res.status_code == 200, f"Payment init failed: {res.text}"
-    payment_data = res.json()
+    response_data = res.json()
+    assert response_data["success"] is True
+    payment_data = response_data["data"]
     intent_id = payment_data.get("payment_intent_id", "pi_test_12345")
     print(f"Payment initiated. Intent ID: {intent_id}")
 
@@ -124,14 +131,18 @@ def run_e2e():
     time.sleep(1)
     res = requests.get(f"{BASE_URL}/bookings/{pnr_code}", headers=headers)
     assert res.status_code == 200, f"Get PNR failed: {res.text}"
-    pnr_check = res.json()
+    response_data = res.json()
+    assert response_data["success"] is True
+    pnr_check = response_data["data"]
     print(f"PNR Status: {pnr_check['status']}")
-    assert pnr_check["status"] == "CONFIRMED", "PNR status should be CONFIRMED (but might be ticketed? Wait...)"
+    assert pnr_check["status"] == "CONFIRMED", f"PNR status should be CONFIRMED, got {pnr_check['status']}"
 
     # Check tickets
     res = requests.get(f"{BASE_URL}/tickets/{pnr_code}", headers=headers)
     assert res.status_code == 200, f"Get tickets failed: {res.text}"
-    tickets = res.json()
+    response_data = res.json()
+    assert response_data["success"] is True
+    tickets = response_data["data"]
     print(f"Tickets issued: {len(tickets)}")
     if len(tickets) > 0:
         print(f"Ticket number: {tickets[0]['ticket_number']}")
@@ -141,7 +152,7 @@ def run_e2e():
         print("Let's try to manually issue tickets (Admin step)")
         res = requests.post(f"{BASE_URL}/tickets/issue/{pnr_code}", headers=headers)
         assert res.status_code == 200, f"Manual ticket issue failed: {res.text}"
-        print(f"Manual ticket issuance: {res.json()}")
+        print(f"Manual ticket issuance: {res.json().get('data', res.json())}")
 
 if __name__ == "__main__":
     try:
