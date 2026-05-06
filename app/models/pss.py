@@ -150,7 +150,7 @@ class Passenger(Base):
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
     passenger_type: Mapped[str] = mapped_column(SAEnum(PassengerType, name="passenger_type"))
     date_of_birth: Mapped[datetime] = mapped_column(DateTime)
-    gender: Mapped[Optional[str]] = mapped_column(String(1), default="U")
+    gender: Mapped[Optional[str]] = mapped_column(SAEnum("M", "F", "U", name="gender", create_type=False), default="U")
     nationality: Mapped[Optional[str]] = mapped_column(String(2))
     passport_number: Mapped[Optional[str]] = mapped_column(String(30))
     passport_expiry: Mapped[Optional[datetime]] = mapped_column(DateTime)
