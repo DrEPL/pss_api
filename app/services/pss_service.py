@@ -5,18 +5,38 @@ from typing import Optional
 import json
 import stripe
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import select
 from fastapi import HTTPException
 
 from core.config import settings
 from core.redis_client import get_redis, RedisKeys
 from models.pss import (
     PNR, Passenger, BookingItem, Payment, Ticket,
-    Flight, PNRStatus, PaymentStatus, TicketStatus, BookingStatus
+    Flight, FareRule, PNRStatus, PaymentStatus, TicketStatus, BookingStatus
 )
 from schemas.pss import BookingCreate, PaymentInitRequest
 
 stripe.api_key = settings.stripe_secret_key
+
+# ── Mapping physique (même que flights.py) ────────────────────────────────────
+# Clé : CabinClass.value → (colonne disponibilité, colonne prix de base)
+_CABIN_MAP = {
+    "Economy":        ("eco_available",         "eco_base_price"),
+    "PremiumEconomy": ("premium_eco_available", "premium_eco_base_price"),
+    "Business":       ("biz_available",         "biz_base_price"),
+    "First":          ("first_available",       "first_base_price"),
+}
+
+# fare_class IATA standard par cabine
+_FARE_CLASS = {
+    "Economy":        "Y",
+    "PremiumEconomy": "W",
+    "Business":       "J",
+    "First":          "F",
+}
+
+# Priorité FareRule : préférer la règle principale (Y/J/W/F) aux sous-classes
+_PRIORITY = {"Y": 0, "J": 0, "W": 0, "F": 0, "Q": 1, "C": 1, "K": 2}
 
 
 def generate_pnr_code(length: int = 6) -> str:
@@ -34,12 +54,17 @@ async def create_booking(
 ) -> PNR:
     """
     Main booking flow:
-    1. Validate flights & availability
-    2. Create PNR with HELD status
-    3. Create passengers
-    4. Create booking_items (one per passenger × segment)
-    5. Set Redis HOLD with TTL
+    1. Validate flights & availability (using exact cabin column)
+    2. Load FareRules for consistent pricing (same as /flights/search)
+    3. Create PNR with HELD status
+    4. Create passengers
+    5. Create booking_items (one per passenger × segment)
+    6. Set Redis HOLD with TTL
     """
+    cabin_val = booking_data.cabin_class.value
+    avail_attr, price_attr = _CABIN_MAP[cabin_val]
+    fare_class = _FARE_CLASS[cabin_val]
+
     # 1. Validate each flight segment has availability
     flights = []
     for seg in booking_data.segments:
@@ -48,19 +73,42 @@ async def create_booking(
         if not flight:
             raise HTTPException(404, f"Vol {seg.flight_id} introuvable")
 
-        adults = sum(1 for p in booking_data.passengers if p.passenger_type.value == "ADT")
+        adults   = sum(1 for p in booking_data.passengers if p.passenger_type.value == "ADT")
         children = sum(1 for p in booking_data.passengers if p.passenger_type.value == "CHD")
         paid_pax = adults + children
 
-        available = _get_available(flight, booking_data.cabin_class.value)
+        available = int(getattr(flight, avail_attr, 0) or 0)
         if available < paid_pax:
-            raise HTTPException(409, f"Places insuffisantes sur le vol {flight.flight_number}")
+            raise HTTPException(
+                409,
+                f"Places insuffisantes en {cabin_val} sur le vol {flight.flight_number} "
+                f"(disponible: {available}, demandé: {paid_pax})"
+            )
         flights.append(flight)
 
-    # 2. Calculate pricing
-    total_base, total_tax = _calculate_pricing(booking_data, flights)
+    # 2. Charger les FareRules pour une tarification cohérente avec /flights/search
+    airline_codes = list({f.airline_code for f in flights})
+    fr_result = await db.execute(
+        select(FareRule).where(
+            FareRule.airline_code.in_(airline_codes),
+            FareRule.cabin_class.in_([cabin_val]),
+        )
+    )
+    fare_rules_all = fr_result.scalars().all()
 
-    # 3. Generate unique PNR code
+    # Index (airline_code, cabin_class_str) → FareRule la plus pertinente
+    fare_rule_index: dict[tuple, FareRule] = {}
+    for fr in fare_rules_all:
+        ck = fr.cabin_class.value if hasattr(fr.cabin_class, "value") else str(fr.cabin_class)
+        key = (fr.airline_code, ck)
+        existing = fare_rule_index.get(key)
+        if existing is None or _PRIORITY.get(fr.fare_class, 99) < _PRIORITY.get(existing.fare_class, 99):
+            fare_rule_index[key] = fr
+
+    # 3. Calculer les prix (cohérent avec /flights/search)
+    total_base, total_tax = _calculate_pricing(booking_data, flights, fare_rule_index, cabin_val)
+
+    # 4. Générer un PNR code unique
     pnr_code = generate_pnr_code()
     while True:
         exists = await db.execute(select(PNR).where(PNR.pnr_code == pnr_code))
@@ -70,24 +118,24 @@ async def create_booking(
 
     expires_at = datetime.now(timezone.utc) + timedelta(hours=settings.hold_ttl_hours)
 
-    # 4. Create PNR
+    # 5. Créer le PNR
     pnr = PNR(
         pnr_code=pnr_code,
         user_id=user_id,
         type_trip=booking_data.type_trip.value,
         status=PNRStatus.HELD.value,
-        cabin_class=booking_data.cabin_class.value,
+        cabin_class=cabin_val,
         currency=booking_data.currency,
         base_amount=total_base,
         tax_amount=total_tax,
-        total_amount=total_base + total_tax,
+        total_amount=round(total_base + total_tax, 2),
         hold_expires_at=expires_at,
     )
     db.add(pnr)
-    await db.flush()  # get pnr.id without committing
+    await db.flush()  # obtenir pnr.id sans commit
 
-    # 5. Create passengers
-    pax_map = {}  # temp index → DB id (for INF association)
+    # 6. Créer les passagers
+    pax_map: dict[int, Passenger] = {}
     for idx, pax_data in enumerate(booking_data.passengers):
         pax = Passenger(
             pnr_id=pnr.id,
@@ -108,22 +156,27 @@ async def create_booking(
         await db.flush()
         pax_map[idx] = pax
 
-    # Resolve INF → ADT links
+    # Résoudre les liens INF → ADT
     for idx, pax_data in enumerate(booking_data.passengers):
         if pax_data.passenger_type.value == "INF" and pax_data.associated_adult_id is not None:
-            adult_db_idx = pax_data.associated_adult_id - 1  # 1-indexed in request
+            adult_db_idx = pax_data.associated_adult_id - 1  # 1-indexed dans la requête
             if adult_db_idx in pax_map:
                 pax_map[idx].associated_adult_id = pax_map[adult_db_idx].id
 
-    # 6. Create booking items (segment × passenger, INF excluded from seating)
+    # 7. Créer les booking_items (segment × passager)
     for seg_idx, (seg, flight) in enumerate(zip(booking_data.segments, flights)):
-        base_price = _get_base_price(flight, booking_data.cabin_class.value)
+        base_price = float(getattr(flight, price_attr, 0) or 0)
+        fr = fare_rule_index.get((flight.airline_code, cabin_val))
+        child_discount = float(fr.child_discount_pct) / 100.0 if fr else 0.33
+        infant_fee     = float(fr.infant_flat_fee)             if fr else 52000.0
+
         for pax_idx, pax_data in enumerate(booking_data.passengers):
-            if pax_data.passenger_type.value == "INF":
-                fare = 80.00  # flat infant fee
-            elif pax_data.passenger_type.value == "CHD":
-                fare = round(base_price * 0.67, 2)
-            else:
+            ptype = pax_data.passenger_type.value
+            if ptype == "INF":
+                fare = infant_fee
+            elif ptype == "CHD":
+                fare = round(base_price * (1 - child_discount), 2)
+            else:  # ADT
                 fare = base_price
             tax = round(fare * 0.12, 2)
 
@@ -132,15 +185,15 @@ async def create_booking(
                 passenger_id=pax_map[pax_idx].id,
                 flight_id=flight.id,
                 segment_index=seg_idx,
-                cabin_class=booking_data.cabin_class.value,
-                fare_class="Y",
-                origin=seg.origin,
-                destination=seg.destination,
+                cabin_class=cabin_val,
+                fare_class=fare_class,
+                origin=seg.origin.upper(),
+                destination=seg.destination.upper(),
                 departure_time=flight.departure_time,
                 arrival_time=flight.arrival_time,
                 fare_amount=fare,
                 tax_amount=tax,
-                total_amount=fare + tax,
+                total_amount=round(fare + tax, 2),
                 status=BookingStatus.HELD.value,
             )
             db.add(item)
@@ -148,7 +201,7 @@ async def create_booking(
     await db.commit()
     await db.refresh(pnr)
 
-    # 7. Set Redis HOLD with TTL
+    # 8. Poser le verrou Redis HOLD avec TTL
     redis = await get_redis()
     ttl_seconds = settings.hold_ttl_hours * 3600
     await redis.setex(
@@ -160,29 +213,34 @@ async def create_booking(
     return pnr
 
 
-def _get_available(flight: Flight, cabin_class: str) -> int:
-    mapping = {"Economy": flight.eco_available, "PremiumEconomy": flight.eco_available,
-               "Business": flight.biz_available, "First": flight.first_available}
-    return mapping.get(cabin_class, 0)
-
-
-def _get_base_price(flight: Flight, cabin_class: str) -> float:
-    mapping = {"Economy": float(flight.eco_base_price), "PremiumEconomy": float(flight.eco_base_price),
-               "Business": float(flight.biz_base_price), "First": float(flight.first_base_price)}
-    return mapping.get(cabin_class, 0.0)
-
-
-def _calculate_pricing(booking_data: BookingCreate, flights: list[Flight]):
+def _calculate_pricing(
+    booking_data: BookingCreate,
+    flights: list[Flight],
+    fare_rule_index: dict,
+    cabin_val: str,
+) -> tuple[float, float]:
+    """
+    Calcule total_base et total_tax de façon cohérente avec /flights/search.
+    Utilise les FareRule chargées depuis la DB pour child_discount et infant_fee.
+    """
+    _, price_attr = _CABIN_MAP[cabin_val]
     total_base = 0.0
+
     for flight in flights:
-        base = _get_base_price(flight, booking_data.cabin_class.value)
+        base = float(getattr(flight, price_attr, 0) or 0)
+        fr = fare_rule_index.get((flight.airline_code, cabin_val))
+        child_discount = float(fr.child_discount_pct) / 100.0 if fr else 0.33
+        infant_fee     = float(fr.infant_flat_fee)             if fr else 52000.0
+
         for pax in booking_data.passengers:
-            if pax.passenger_type.value == "ADT":
+            ptype = pax.passenger_type.value
+            if ptype == "ADT":
                 total_base += base
-            elif pax.passenger_type.value == "CHD":
-                total_base += base * 0.67
+            elif ptype == "CHD":
+                total_base += round(base * (1 - child_discount), 2)
             else:  # INF
-                total_base += 80.0
+                total_base += infant_fee
+
     tax = round(total_base * 0.12, 2)
     return round(total_base, 2), tax
 
@@ -200,7 +258,7 @@ async def create_payment_intent(
     if pnr.status != PNRStatus.HELD.value:
         raise HTTPException(400, f"PNR en statut {pnr.status}, paiement impossible")
 
-    # Idempotency check
+    # Vérification idempotence
     if pmt.idempotency_key:
         existing = await db.execute(
             select(Payment).where(Payment.idempotency_key == pmt.idempotency_key)
@@ -208,7 +266,7 @@ async def create_payment_intent(
         if existing.scalar_one_or_none():
             raise HTTPException(409, "Clé d'idempotence déjà utilisée")
 
-    # Create Stripe payment intent (sandbox)
+    # Créer le PaymentIntent Stripe (sandbox)
     try:
         intent = stripe.PaymentIntent.create(
             amount=int(pmt.amount * 100),
@@ -218,8 +276,8 @@ async def create_payment_intent(
         )
         intent_id = intent.id
         client_secret = intent.client_secret
-    except stripe.error.StripeError as e:
-        # In sandbox/dev, create a mock intent
+    except stripe.error.StripeError:
+        # En sandbox/dev : intent simulé
         intent_id = f"pi_mock_{pnr.pnr_code}_{int(datetime.utcnow().timestamp())}"
         client_secret = f"secret_{intent_id}"
 
@@ -237,7 +295,7 @@ async def create_payment_intent(
     await db.commit()
     await db.refresh(payment)
 
-    # Cache client_secret in Redis
+    # Cacher le client_secret dans Redis
     redis = await get_redis()
     await redis.setex(
         RedisKeys.payment_intent(intent_id),
@@ -245,7 +303,7 @@ async def create_payment_intent(
         json.dumps({"pnr": pmt.pnr, "client_secret": client_secret}),
     )
 
-    payment.provider_payment_id = client_secret  # store for retrieval
+    payment.provider_payment_id = client_secret
     return payment
 
 
@@ -271,8 +329,6 @@ async def issue_tickets(pnr: PNR, payment: Payment, db: AsyncSession) -> list[Ti
             status=TicketStatus.ISSUED.value,
         )
         db.add(ticket)
-
-        # Update booking item status
         item.status = BookingStatus.TICKETED.value
         tickets.append(ticket)
 

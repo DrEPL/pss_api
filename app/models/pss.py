@@ -41,60 +41,60 @@ class Aircraft(Base):
 
 
 class TripType(str, enum.Enum):
-    OW = "OW"
-    RT = "RT"
-    MC = "MC"
+    OW = "OW"  #One Way
+    RT = "RT"  #Round Trip
+    MC = "MC"  #Multi City
 
 
 class PNRStatus(str, enum.Enum):
-    HELD = "HELD"
-    CONFIRMED = "CONFIRMED"
-    TICKETED = "TICKETED"
-    CANCELLED = "CANCELLED"
-    EXPIRED = "EXPIRED"
+    HELD = "HELD" #Temporairement reserve sans payment
+    CONFIRMED = "CONFIRMED" #Reserve avec paiement
+    TICKETED = "TICKETED" #Billet emise
+    CANCELLED = "CANCELLED" #Annulé
+    EXPIRED = "EXPIRED" #Expire
 
 
 class PassengerType(str, enum.Enum):
-    ADT = "ADT"
-    CHD = "CHD"
-    INF = "INF"
+    ADT = "ADT" #Adulte
+    CHD = "CHD" #Enfant
+    INF = "INF" #Bébé
 
 
 class BookingStatus(str, enum.Enum):
-    HELD = "HELD"
-    CONFIRMED = "CONFIRMED"
-    TICKETED = "TICKETED"
-    CANCELLED = "CANCELLED"
+    HELD = "HELD" #Temporairement reserve sans paiement
+    CONFIRMED = "CONFIRMED" #Reserve avec paiement
+    TICKETED = "TICKETED" #Billet emise
+    CANCELLED = "CANCELLED" #Annulé
 
 
 class PaymentStatus(str, enum.Enum):
-    PENDING = "PENDING"
-    SUCCESS = "SUCCESS"
-    FAILED = "FAILED"
-    REFUNDED = "REFUNDED"
-    CANCELLED = "CANCELLED"
+    PENDING = "PENDING" #En attente
+    SUCCESS = "SUCCESS" #Succes
+    FAILED = "FAILED" #Echec
+    REFUNDED = "REFUNDED" #Rembourse
+    CANCELLED = "CANCELLED" #Annulé
 
 
 class TicketStatus(str, enum.Enum):
-    ISSUED = "ISSUED"
-    USED = "USED"
-    CANCELLED = "CANCELLED"
-    REFUNDED = "REFUNDED"
-    VOID = "VOID"
+    ISSUED = "ISSUED" #Emise
+    USED = "USED" #Utilisée
+    CANCELLED = "CANCELLED" #Annulée
+    REFUNDED = "REFUNDED" #Remboursée
+    VOID = "VOID" #Annulée
 
 
 class CabinClass(str, enum.Enum):
-    Economy = "Economy"
-    PremiumEconomy = "PremiumEconomy"
-    Business = "Business"
-    First = "First"
+    Economy = "Economy" #Classe économique
+    PremiumEconomy = "PremiumEconomy" #Classe économique premium
+    Business = "Business" #Classe affaires
+    First = "First" #Première classe
 
 
 class SeatStatus(str, enum.Enum):
-    AVAILABLE = "AVAILABLE"
-    LOCKED = "LOCKED"
-    OCCUPIED = "OCCUPIED"
-    BLOCKED = "BLOCKED"
+    AVAILABLE = "AVAILABLE" #Disponible
+    LOCKED = "LOCKED" #Reserve
+    OCCUPIED = "OCCUPIED" #Occupe
+    BLOCKED = "BLOCKED" #Bloque
 
 
 class FareRule(Base):

@@ -159,14 +159,32 @@ class SegmentCreate(BaseModel):
     destination: str = Field(..., min_length=3, max_length=3)
 
 
-# ── Booking ───────────────────────────────────────────────────────────────────
+class BookingItemOut(BaseModel):
+    """Résumé d'un segment (vol + passager) tel que stocké dans booking_items."""
+    segment_index: int
+    flight_id: int
+    origin: str
+    destination: str
+    departure_time: datetime
+    arrival_time: datetime
+    cabin_class: str
+    fare_amount: float
+    tax_amount: float
+    total_amount: float
+    status: str
+
+    class Config:
+        from_attributes = True
+
+
+# ── Booking ────────────────────────────────────────────────────────────────────────────────────
 
 class BookingCreate(BaseModel):
     type_trip: TripType
     segments: list[SegmentCreate] = Field(..., min_length=1, max_length=10)
     passengers: list[PassengerCreate] = Field(..., min_length=1, max_length=9)
-    cabin_class: CabinClass = CabinClass.Economy
-    currency: str = Field("EUR", min_length=3, max_length=3)
+    cabin_class: CabinClass = CabinClass.Economy   # classe exacte (Economy|PremiumEconomy|Business|First)
+    currency: str = Field("XOF", min_length=3, max_length=3)
     idempotency_key: Optional[str] = None
 
     @field_validator("passengers")
@@ -180,6 +198,44 @@ class BookingCreate(BaseModel):
             raise ValueError("Impossible d'avoir plus de bébés (INF) que d'adultes (ADT)")
         return passengers
 
+    @field_validator("segments")
+    @classmethod
+    def validate_segments(cls, segments, info):
+        """Valide la structure des segments selon le type de voyage."""
+        type_trip = info.data.get("type_trip")
+        n = len(segments)
+
+        if type_trip == TripType.OW:
+            if n != 1:
+                raise ValueError("Un vol aller simple (OW) doit avoir exactement 1 segment")
+
+        elif type_trip == TripType.RT:
+            if n != 2:
+                raise ValueError("Un aller-retour (RT) doit avoir exactement 2 segments")
+            # Le retour doit inverser l'aller
+            if segments[0].destination.upper() != segments[1].origin.upper():
+                raise ValueError(
+                    f"RT invalide : la destination du segment 1 ({segments[0].destination}) "
+                    f"doit être l'origine du segment 2 ({segments[1].origin})"
+                )
+            if segments[0].origin.upper() != segments[1].destination.upper():
+                raise ValueError(
+                    f"RT invalide : l'origine du segment 1 ({segments[0].origin}) "
+                    f"doit être la destination du segment 2 ({segments[1].destination})"
+                )
+
+        elif type_trip == TripType.MC:
+            if n < 2:
+                raise ValueError("Un voyage multi-villes (MC) doit avoir au moins 2 segments")
+            # Vérifier l'enchâînement des segments
+            for i in range(n - 1):
+                if segments[i].destination.upper() != segments[i + 1].origin.upper():
+                    raise ValueError(
+                        f"MC invalide : la destination du segment {i+1} ({segments[i].destination}) "
+                        f"doit être l'origine du segment {i+2} ({segments[i+1].origin})"
+                    )
+        return segments
+
 
 class BookingOut(BaseModel):
     pnr: str
@@ -192,6 +248,7 @@ class BookingOut(BaseModel):
     total_amount: float
     hold_expires_at: Optional[datetime]
     passengers: list[PassengerOut]
+    segments: list[BookingItemOut] = []  # segments distincts (un par vol, sans doublons passager)
     created_at: datetime
 
     class Config:
