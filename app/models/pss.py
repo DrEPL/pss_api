@@ -206,7 +206,7 @@ class Payment(Base):
     failure_code: Mapped[Optional[str]] = mapped_column(String(50))
     failure_message: Mapped[Optional[str]] = mapped_column(String(500))
     refunded_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
-    webhook_received_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    webhook_received_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 

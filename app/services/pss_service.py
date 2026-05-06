@@ -268,16 +268,23 @@ async def create_payment_intent(
 
     # Créer le PaymentIntent Stripe (sandbox)
     try:
+        zero_decimal_currencies = {"bif", "djf", "jpy", "krw", "pyg", "vnd", "xaf", "xpf", "clp", "gnf", "kmf", "mga", "rwf", "vuv", "xof"}
+        curr_lower = pmt.currency.lower()
+        stripe_amount = int(pmt.amount) if curr_lower in zero_decimal_currencies else int(pmt.amount * 100)
+        
         intent = stripe.PaymentIntent.create(
-            amount=int(pmt.amount * 100),
-            currency=pmt.currency.lower(),
+            amount=stripe_amount,
+            currency=curr_lower,
             metadata={"pnr": pmt.pnr},
             idempotency_key=pmt.idempotency_key,
         )
         intent_id = intent.id
-        client_secret = intent.client_secret
-    except stripe.error.StripeError:
+        client_secret = intent.client_secret    
+        print("✅ Stripe PaymentIntent created: ", intent_id)
+        print("✅ Stripe PaymentIntent client_secret: ", client_secret)
+    except stripe.error.StripeError as e:
         # En sandbox/dev : intent simulé
+        print("⚠️  Stripe error - simulating PaymentIntent: ", e)
         intent_id = f"pi_mock_{pnr.pnr_code}_{int(datetime.utcnow().timestamp())}"
         client_secret = f"secret_{intent_id}"
 

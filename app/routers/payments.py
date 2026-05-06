@@ -90,11 +90,12 @@ async def stripe_webhook(
 
     # Verify Stripe signature (skip in dev/sandbox if no secret configured)
     event = None
-    if settings.stripe_webhook_secret.startswith("whsec_YOUR"):
+    if settings.stripe_webhook_secret.startswith("whsec_"):
         # Development mode: parse payload directly
         try:
             event = json.loads(payload)
-        except Exception:
+        except Exception as e:
+            print("⚠️  Stripe webhook error - parsing JSON directly: ", e)
             raise HTTPException(400, "Payload JSON invalide")
     else:
         try:
@@ -142,9 +143,11 @@ async def _handle_payment_success(data: dict, db: AsyncSession):
 
     # Find and update payment
     pay_result = await db.execute(
-        select(Payment).where(Payment.pnr_id == pnr.id, Payment.status == PaymentStatus.PENDING.value)
+        select(Payment)
+        .where(Payment.pnr_id == pnr.id, Payment.status == PaymentStatus.PENDING.value)
+        .order_by(Payment.created_at.desc())
     )
-    payment = pay_result.scalar_one_or_none()
+    payment = pay_result.scalars().first()
     if payment:
         payment.status = PaymentStatus.SUCCESS.value
         payment.provider_payment_id = intent_id
@@ -179,9 +182,11 @@ async def _handle_payment_failed(data: dict, db: AsyncSession):
         return
 
     pay_result = await db.execute(
-        select(Payment).where(Payment.pnr_id == pnr.id, Payment.status == PaymentStatus.PENDING.value)
+        select(Payment)
+        .where(Payment.pnr_id == pnr.id, Payment.status == PaymentStatus.PENDING.value)
+        .order_by(Payment.created_at.desc())
     )
-    payment = pay_result.scalar_one_or_none()
+    payment = pay_result.scalars().first()
     if payment:
         payment.status = PaymentStatus.FAILED.value
         payment.failure_code = failure_code
