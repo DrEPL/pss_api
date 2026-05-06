@@ -253,7 +253,7 @@ async def list_flights(
             if available_seats is None or available_seats < paid_pax:
                 continue
 
-            base_price = getattr(f, price_col)
+            base_price = float(getattr(f, price_col) or 0)
             if not base_price:
                 continue
 
@@ -261,16 +261,21 @@ async def list_flights(
             rule = fare_rule_index.get((f.airline_code, cabin_enum_str))
             
             # Par défaut si pas de règle
-            child_discount_pct = rule.child_discount_percent if rule else 33.0
-            infant_fee = rule.infant_flat_fee if rule else 52000.0
+            child_discount_pct = float(rule.child_discount_pct if rule else 33.0)
+            infant_fee = float(rule.infant_flat_fee if rule else 52000.0)
 
-            child_price = base_price * (1.0 - (child_discount_pct / 100.0))
+            price_adult = base_price
+            price_child = round(base_price * (1.0 - (child_discount_pct / 100.0)), 2)
+            price_infant = infant_fee
             
-            total_price = (base_price * adults) + (child_price * children) + (infant_fee * infants)
+            total_price = (price_adult * adults) + (price_child * children) + (price_infant * infants)
 
             offers.append(CabinOffer(
                 cabin_class=cabin_enum_str,
                 available_seats=available_seats,
+                price_per_adult=price_adult,
+                price_per_child=price_child,
+                price_per_infant=price_infant,
                 total_price=round(total_price, 2),
                 currency="XOF"
             ))
