@@ -68,7 +68,10 @@ async def create_booking(
     # 1. Validate each flight segment has availability
     flights = []
     for seg in booking_data.segments:
-        result = await db.execute(select(Flight).where(Flight.id == seg.flight_id))
+        # SELECT FOR UPDATE: Verrouille la ligne du vol pour éviter le surbooking concurrent
+        result = await db.execute(
+            select(Flight).where(Flight.id == seg.flight_id).with_for_update()
+        )
         flight = result.scalar_one_or_none()
         if not flight:
             raise HTTPException(404, f"Vol {seg.flight_id} introuvable")
@@ -726,11 +729,17 @@ async def execute_exchange(pnr_code: str, new_flight_ids: list, db: AsyncSession
     for seg_idx, new_flight_id in enumerate(new_flight_ids):
         seg_items = segments_by_idx.get(seg_idx, [])
 
-        new_fl_res = await db.execute(select(Flight).where(Flight.id == new_flight_id))
+        # SELECT FOR UPDATE: Verrouille le nouveau vol pour sécuriser la prise de place
+        new_fl_res = await db.execute(
+            select(Flight).where(Flight.id == new_flight_id).with_for_update()
+        )
         new_flight = new_fl_res.scalar_one_or_none()
         new_fare = float(getattr(new_flight, price_attr, 0) or 0)
 
-        old_fl_res = await db.execute(select(Flight).where(Flight.id == seg_items[0].flight_id))
+        # SELECT FOR UPDATE: Verrouille l'ancien vol pour sécuriser la remise en stock
+        old_fl_res = await db.execute(
+            select(Flight).where(Flight.id == seg_items[0].flight_id).with_for_update()
+        )
         old_flight = old_fl_res.scalar_one_or_none()
         if old_flight:
             old_avail = int(getattr(old_flight, avail_attr, 0) or 0)
