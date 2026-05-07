@@ -142,6 +142,22 @@ class PassengerCreate(BaseModel):
         return v
 
 
+class PassengerUpdate(BaseModel):
+    """Schéma pour la mise à jour des informations d'un passager (APIS). Le type de passager ne peut pas être modifié."""
+    first_name: Optional[str] = Field(None, min_length=1, max_length=100)
+    last_name: Optional[str] = Field(None, min_length=1, max_length=100)
+    date_of_birth: Optional[date] = None
+    gender: Optional[str] = None
+    nationality: Optional[str] = Field(None, min_length=2, max_length=2)
+    passport_number: Optional[str] = None
+    passport_expiry: Optional[date] = None
+    passport_country: Optional[str] = Field(None, min_length=2, max_length=2)
+    ffp_number: Optional[str] = None
+    ffp_airline: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = None
+
+
 class PassengerOut(PassengerCreate):
     id: int
     pnr_id: int

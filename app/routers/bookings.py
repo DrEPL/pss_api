@@ -9,7 +9,7 @@ from core.security import get_current_user
 from core.redis_client import get_redis, RedisKeys
 from models.user import User
 from models.pss import PNR, Passenger, BookingItem, PNRStatus
-from schemas.pss import BookingCreate, BookingOut, BookingItemOut, PassengerOut
+from schemas.pss import BookingCreate, BookingOut, BookingItemOut, PassengerOut, PassengerUpdate
 from schemas.responses import StandardResponse
 from services.pss_service import create_booking
 
@@ -237,3 +237,57 @@ async def cancel_booking(
     await redis.delete(RedisKeys.pnr_hold(pnr_code.upper()))
 
     return StandardResponse(success=True, message="Réservation annulée avec succès")
+
+
+@router.patch(
+    "/{pnr_code}/passengers/{passenger_id}",
+    response_model=StandardResponse[PassengerOut],
+    summary="Modifier les informations d'un passager",
+    response_description="Les détails du passager mis à jour",
+    responses={
+        404: {"description": "PNR ou passager introuvable."}
+    }
+)
+async def update_passenger(
+    pnr_code: str,
+    passenger_id: int,
+    pax_data: PassengerUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Permet de mettre à jour les informations APIS (nom, passeport, etc.) d'un passager.
+    Le type de passager (ADT, CHD, INF) ne peut pas être modifié.
+    """
+    # Verify PNR
+    result = await db.execute(select(PNR).where(PNR.pnr_code == pnr_code.upper()))
+    pnr = result.scalar_one_or_none()
+    if not pnr:
+        raise HTTPException(404, "PNR introuvable")
+
+    # Verify Passenger
+    pax_res = await db.execute(
+        select(Passenger).where(Passenger.id == passenger_id, Passenger.pnr_id == pnr.id)
+    )
+    pax = pax_res.scalar_one_or_none()
+    if not pax:
+        raise HTTPException(404, "Passager introuvable pour ce PNR")
+    
+    # Update fields
+    update_data = pax_data.model_dump(exclude_unset=True)
+    for key, value in update_data.items():
+        if key == 'date_of_birth' and value is not None:
+            # model uses DateTime
+            setattr(pax, key, datetime.combine(value, datetime.min.time()))
+        else:
+            setattr(pax, key, value)
+            
+    pax.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(pax)
+    
+    return StandardResponse(
+        success=True, 
+        message="Informations du passager mises à jour avec succès", 
+        data=PassengerOut.model_validate(pax)
+    )
