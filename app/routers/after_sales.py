@@ -10,8 +10,8 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
-from core.security import get_current_active_user
-from models.pss import User
+from core.security import get_current_user
+from models.user import User
 from schemas.pss import (
     RefundQuoteOut,
     ExchangeQuoteRequest,
@@ -24,12 +24,12 @@ from services.pss_service import (
     calculate_exchange_quote,
     execute_exchange,
 )
-from schemas.response import StandardResponse
+from schemas.responses import StandardResponse
 
 router = APIRouter(
     prefix="/after-sales",
     tags=["After-Sales"],
-    dependencies=[Depends(get_current_active_user)],
+    dependencies=[Depends(get_current_user)],
 )
 
 

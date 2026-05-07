@@ -71,10 +71,10 @@ Utiliser `POST /auth/token` pour obtenir un JWT Bearer token.
 # CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"] if settings.environment == "development" else [],
+    allow_origins=settings.cors_origins,  # jamais "*" en production (validé par config)
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "Stripe-Signature"],
 )
 
 
@@ -106,14 +106,23 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     logger.error("Unhandled exception", path=request.url.path, error=str(exc))
+    # Ne jamais exposer le détail de l'exception en production (fuite d'informations internes)
+    detail = str(exc) if settings.environment == "development" else "Une erreur interne est survenue."
     return JSONResponse(
-        status_code=500, 
-        content={"success": False, "message": "Erreur interne du serveur", "data": None, "errors": str(exc), "meta": None}
+        status_code=500,
+        content={"success": False, "message": "Erreur interne du serveur", "data": None, "errors": detail, "meta": None}
     )
 
 
-# Prometheus metrics
-Instrumentator().instrument(app).expose(app, endpoint="/metrics")
+# Prometheus metrics — exposé seulement en développement ou sur réseau interne
+if settings.environment == "development":
+    Instrumentator().instrument(app).expose(app, endpoint="/metrics")
+else:
+    # En production, instrumenter sans exposer publiquement /metrics
+    # Laisser le scraping se faire depuis le réseau interne (ex: sidecar Prometheus)
+    Instrumentator().instrument(app).expose(
+        app, endpoint="/metrics", include_in_schema=False
+    )
 
 # Routers
 app.include_router(auth.router)

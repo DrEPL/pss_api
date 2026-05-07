@@ -88,22 +88,40 @@ async def stripe_webhook(
     """
     payload = await request.body()
 
-    # Verify Stripe signature (skip in dev/sandbox if no secret configured)
+    # Sécurité : vérifier la signature Stripe si un vrai secret est configuré.
+    # whsec_ est le préfixe des secrets Stripe réels (CLI ou dashboard).
     event = None
-    if settings.stripe_webhook_secret.startswith("whsec_"):
-        # Development mode: parse payload directly
-        try:
-            event = json.loads(payload)
-        except Exception as e:
-            print("⚠️  Stripe webhook error - parsing JSON directly: ", e)
-            raise HTTPException(400, "Payload JSON invalide")
-    else:
+    webhook_secret = settings.stripe_webhook_secret
+    is_real_secret = (
+        webhook_secret
+        and webhook_secret not in ("whsec_placeholder", "")
+        and webhook_secret.startswith("whsec_")
+    )
+
+    if is_real_secret:
+        # Secret configuré : vérification HMAC obligatoire
+        if not stripe_signature:
+            raise HTTPException(400, "Stripe-Signature header manquant")
         try:
             event = stripe.Webhook.construct_event(
-                payload, stripe_signature, settings.stripe_webhook_secret
+                payload, stripe_signature, webhook_secret
             )
         except stripe.error.SignatureVerificationError:
+            logger.warning("Stripe webhook signature invalide", path="/payments/webhook")
             raise HTTPException(400, "Signature Stripe invalide")
+        except ValueError:
+            raise HTTPException(400, "Payload Stripe invalide")
+    else:
+        # Dev sans secret : parse JSON directement (jamais acceptable en production)
+        if settings.environment != "development":
+            raise HTTPException(
+                403,
+                "STRIPE_WEBHOOK_SECRET non configuré — impossible de traiter les webhooks en production"
+            )
+        try:
+            event = json.loads(payload)
+        except Exception:
+            raise HTTPException(400, "Payload JSON invalide")
 
     event_type = event.get("type", "")
     event_data = event.get("data", {}).get("object", {})

@@ -257,3 +257,26 @@ classDiagram
   ```
 - **Hold TTL** : recommandé 12h max (paiements asynchrones acceptés jusqu'à 72h si `HOLD_TTL_HOURS=72`)
 - **Worker expiration** : Celery Beat toutes les 5 min → annule les PNR HELD expirés et libère l'inventaire
+
+## 11. Commandes Docker
+
+```bash
+docker compose up -d  # Démarrer
+docker compose down -v  # Arrêter et supprimer les volumes (BDD + Redis)
+docker compose down  # Arrêter sans supprimer les volumes
+docker compose logs -f  # Suivre les logs
+docker compose restart  # Redémarrer
+docker exec -it pss_api_fastapi bash  # Accéder au conteneur
+docker exec -it pss_postgres psql -U pss_user pss_db  # Accéder à la DB
+```
+
+
+## 12. Stripe CLI
+
+```bash
+stripe login
+stripe listen --forward-to localhost:8000/payments/webhook
+
+# Payment confirmed in UI
+stripe payment_intents confirm {PI_ID} --payment-method=pm_card_visa --return-url=http://localhost:8000
+```
