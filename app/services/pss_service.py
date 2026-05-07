@@ -406,3 +406,392 @@ async def release_inventory_async(pnr_id: int, db: AsyncSession):
                 current_avail = int(getattr(flight, avail_attr, 0) or 0)
                 setattr(flight, avail_attr, current_avail + 1)
 
+
+
+# ── After-Sales : Refund ──────────────────────────────────────────────────────
+
+async def calculate_refund_quote(pnr_code: str, db: AsyncSession) -> dict:
+    """Calcule le devis de remboursement pour un PNR."""
+    from models.pss import Payment, PaymentStatus
+    from schemas.pss import RefundQuoteOut, RefundLineItem
+
+    result = await db.execute(select(PNR).where(PNR.pnr_code == pnr_code.upper()))
+    pnr = result.scalar_one_or_none()
+    if not pnr:
+        raise HTTPException(404, "PNR introuvable")
+    if pnr.status == PNRStatus.CANCELLED.value:
+        raise HTTPException(400, "Ce PNR est deja annule")
+    if pnr.status == PNRStatus.EXPIRED.value:
+        raise HTTPException(400, "Ce PNR a expire")
+
+    pay_res = await db.execute(
+        select(Payment).where(Payment.pnr_id == pnr.id, Payment.status == PaymentStatus.SUCCESS.value)
+    )
+    payment = pay_res.scalar_one_or_none()
+    total_paid = float(payment.amount) if payment else float(pnr.total_amount)
+
+    items_res = await db.execute(select(BookingItem).where(BookingItem.pnr_id == pnr.id))
+    items = items_res.scalars().all()
+
+    now = datetime.now(timezone.utc)
+    lines = []
+    conditions = []
+    total_fees = 0.0
+    total_refundable = 0.0
+    fr_cache: dict = {}
+
+    for item in items:
+        pax_res = await db.execute(select(Passenger).where(Passenger.id == item.passenger_id))
+        pax = pax_res.scalar_one_or_none()
+        if not pax:
+            continue
+
+        fl_res = await db.execute(select(Flight).where(Flight.id == item.flight_id))
+        flight = fl_res.scalar_one_or_none()
+        if not flight:
+            continue
+
+        cabin_val = item.cabin_class.value if hasattr(item.cabin_class, "value") else str(item.cabin_class)
+        fr_key = (flight.airline_code, cabin_val)
+
+        if fr_key not in fr_cache:
+            fr_q = await db.execute(
+                select(FareRule).where(
+                    FareRule.airline_code == flight.airline_code,
+                    FareRule.cabin_class == cabin_val,
+                )
+            )
+            best = None
+            for fr in fr_q.scalars().all():
+                if best is None or _PRIORITY.get(fr.fare_class, 99) < _PRIORITY.get(best.fare_class, 99):
+                    best = fr
+            fr_cache[fr_key] = best
+
+        fr = fr_cache[fr_key]
+        fare_paid = float(item.fare_amount)
+        tax_paid = float(item.tax_amount)
+
+        dep = flight.departure_time
+        if dep.tzinfo is None:
+            dep = dep.replace(tzinfo=timezone.utc)
+        after_departure = now >= dep
+        note_parts = []
+
+        if fr is None:
+            cancel_fee = fare_paid + tax_paid
+            refund = 0.0
+            note_parts.append("Aucune regle tarifaire trouvee - non remboursable par defaut")
+        elif not fr.refundable:
+            cancel_fee = fare_paid
+            refund = tax_paid
+            note_parts.append(f"Tarif {fr.name} non remboursable (frais = {cancel_fee:,.0f} XOF)")
+            conditions.append(f"Segment {item.segment_index + 1} : tarif non remboursable")
+        else:
+            if after_departure:
+                cancel_fee = float(fr.cancellation_fee_after_dept)
+                note_parts.append(f"Annulation apres depart (penalite {cancel_fee:,.0f} XOF)")
+                conditions.append(f"Segment {item.segment_index + 1} : vol deja passe, penalite maximale")
+            else:
+                cancel_fee = float(fr.cancellation_fee_before_dept)
+                note_parts.append(f"Annulation avant depart (penalite {cancel_fee:,.0f} XOF)")
+            refund = max(0.0, round(fare_paid + tax_paid - cancel_fee, 2))
+
+        total_fees += cancel_fee
+        total_refundable += refund
+
+        ptype = pax.passenger_type.value if hasattr(pax.passenger_type, "value") else pax.passenger_type
+        passenger_name = f"{pax.first_name} {pax.last_name} ({ptype})"
+        lines.append(RefundLineItem(
+            flight_number=flight.flight_number,
+            origin=item.origin,
+            destination=item.destination,
+            departure_time=flight.departure_time,
+            passenger_name=passenger_name,
+            fare_paid=fare_paid,
+            tax_paid=tax_paid,
+            cancellation_fee=cancel_fee,
+            refund_amount=refund,
+            note=" | ".join(note_parts) if note_parts else "Standard",
+        ))
+
+    if pnr.status == PNRStatus.HELD.value:
+        conditions.insert(0, "PNR HELD (non paye) : annulation sans frais")
+        total_refundable = 0.0
+        total_fees = 0.0
+
+    return RefundQuoteOut(
+        pnr_code=pnr_code.upper(),
+        pnr_status=pnr.status,
+        total_paid=total_paid,
+        total_cancellation_fees=round(total_fees, 2),
+        total_refundable=round(total_refundable, 2),
+        currency=pnr.currency,
+        lines=lines,
+        conditions=conditions,
+    )
+
+
+async def execute_refund(pnr_code: str, db: AsyncSession) -> dict:
+    """Execute le remboursement d un PNR."""
+    from models.pss import Payment, PaymentStatus, Ticket, TicketStatus
+
+    quote = await calculate_refund_quote(pnr_code, db)
+    result = await db.execute(select(PNR).where(PNR.pnr_code == pnr_code.upper()))
+    pnr = result.scalar_one_or_none()
+
+    stripe_refund_id = None
+
+    if quote.total_refundable > 0 and pnr.status in (PNRStatus.CONFIRMED.value, PNRStatus.TICKETED.value):
+        pay_res = await db.execute(
+            select(Payment).where(Payment.pnr_id == pnr.id, Payment.status == PaymentStatus.SUCCESS.value)
+        )
+        payment = pay_res.scalar_one_or_none()
+        if payment and payment.provider_intent_id:
+            try:
+                sr = stripe.Refund.create(
+                    payment_intent=payment.provider_intent_id,
+                    amount=int(round(quote.total_refundable)),
+                    reason="requested_by_customer",
+                )
+                stripe_refund_id = sr.id
+                payment.refunded_amount = float(payment.refunded_amount or 0) + quote.total_refundable
+                payment.status = PaymentStatus.REFUNDED.value
+            except stripe.StripeError as e:
+                raise HTTPException(502, f"Erreur Stripe : {str(e)}")
+
+    tickets_res = await db.execute(select(Ticket).where(Ticket.pnr_id == pnr.id))
+    tickets = tickets_res.scalars().all()
+    for t in tickets:
+        t.status = TicketStatus.REFUNDED.value if quote.total_refundable > 0 else TicketStatus.VOID.value
+        t.voided_at = datetime.now(timezone.utc)
+
+    pnr.status = PNRStatus.CANCELLED.value
+    pnr.cancelled_at = datetime.now(timezone.utc)
+    pnr.cancellation_reason = "Annulation et remboursement client"
+
+    await release_inventory_async(pnr.id, db)
+    await db.commit()
+
+    from core.redis_client import get_redis, RedisKeys
+    redis = await get_redis()
+    await redis.delete(RedisKeys.pnr_hold(pnr_code.upper()))
+
+    return {
+        "pnr_code": pnr_code.upper(),
+        "status": "CANCELLED",
+        "refund_amount": quote.total_refundable,
+        "currency": quote.currency,
+        "stripe_refund_id": stripe_refund_id,
+        "message": (
+            f"Remboursement de {quote.total_refundable:,.0f} {quote.currency} initie"
+            if quote.total_refundable > 0
+            else "PNR annule sans remboursement (tarif non remboursable)"
+        ),
+    }
+
+
+# ── After-Sales : Exchange ────────────────────────────────────────────────────
+
+async def calculate_exchange_quote(pnr_code: str, new_flight_ids: list, db: AsyncSession) -> dict:
+    """Calcule le devis d echange de vol pour un PNR."""
+    from schemas.pss import ExchangeQuoteOut, ExchangeLineItem
+
+    result = await db.execute(select(PNR).where(PNR.pnr_code == pnr_code.upper()))
+    pnr = result.scalar_one_or_none()
+    if not pnr:
+        raise HTTPException(404, "PNR introuvable")
+    if pnr.status in (PNRStatus.CANCELLED.value, PNRStatus.EXPIRED.value):
+        raise HTTPException(400, f"PNR {pnr.status} - echange impossible")
+
+    items_res = await db.execute(select(BookingItem).where(BookingItem.pnr_id == pnr.id))
+    all_items = items_res.scalars().all()
+
+    segments_by_idx: dict = {}
+    for item in all_items:
+        segments_by_idx.setdefault(item.segment_index, []).append(item)
+
+    if len(new_flight_ids) != len(segments_by_idx):
+        raise HTTPException(
+            400,
+            f"Nombre de nouveaux vols ({len(new_flight_ids)}) != segments PNR ({len(segments_by_idx)})"
+        )
+
+    cabin_val = pnr.cabin_class.value if hasattr(pnr.cabin_class, "value") else str(pnr.cabin_class)
+    avail_attr, price_attr = _CABIN_MAP[cabin_val]
+    now = datetime.now(timezone.utc)
+
+    lines = []
+    conditions = []
+    total_fare_diff = 0.0
+    total_fees = 0.0
+    fr_cache: dict = {}
+
+    for seg_idx, new_flight_id in enumerate(new_flight_ids):
+        seg_items = segments_by_idx.get(seg_idx, [])
+        if not seg_items:
+            continue
+
+        old_item = seg_items[0]
+        old_fl_res = await db.execute(select(Flight).where(Flight.id == old_item.flight_id))
+        old_flight = old_fl_res.scalar_one_or_none()
+
+        new_fl_res = await db.execute(select(Flight).where(Flight.id == new_flight_id))
+        new_flight = new_fl_res.scalar_one_or_none()
+        if not new_flight:
+            raise HTTPException(404, f"Vol {new_flight_id} introuvable")
+
+        new_avail = int(getattr(new_flight, avail_attr, 0) or 0)
+        if new_avail < len(seg_items):
+            raise HTTPException(409, f"Places insuffisantes sur {new_flight.flight_number}")
+
+        old_fare_per_pax = float(old_item.fare_amount)
+        new_fare_per_pax = float(getattr(new_flight, price_attr, 0) or 0)
+        fare_diff_per_pax = new_fare_per_pax - old_fare_per_pax
+
+        airline = old_flight.airline_code if old_flight else new_flight.airline_code
+        fr_key = (airline, cabin_val)
+        if fr_key not in fr_cache:
+            fr_q = await db.execute(
+                select(FareRule).where(FareRule.airline_code == airline, FareRule.cabin_class == cabin_val)
+            )
+            best = None
+            for fr in fr_q.scalars().all():
+                if best is None or _PRIORITY.get(fr.fare_class, 99) < _PRIORITY.get(best.fare_class, 99):
+                    best = fr
+            fr_cache[fr_key] = best
+
+        fr = fr_cache[fr_key]
+        if fr is None or not fr.changeable:
+            if fr and not fr.changeable:
+                raise HTTPException(400, f"Segment {seg_idx+1} : tarif {fr.name} non modifiable")
+            change_fee = 0.0
+        else:
+            dep = old_item.departure_time
+            if dep.tzinfo is None:
+                dep = dep.replace(tzinfo=timezone.utc)
+            after_dep = now >= dep
+            change_fee = float(fr.change_fee_after_dept if after_dep else fr.change_fee_before_dept)
+            if after_dep:
+                conditions.append(f"Segment {seg_idx+1} : changement apres depart - penalite maximale")
+
+        total_for_seg = (fare_diff_per_pax * len(seg_items)) + change_fee
+        total_fare_diff += fare_diff_per_pax * len(seg_items)
+        total_fees += change_fee
+
+        lines.append(ExchangeLineItem(
+            segment_index=seg_idx,
+            old_flight=f"{old_flight.flight_number} ({old_item.origin}->{old_item.destination})" if old_flight else "N/A",
+            new_flight=f"{new_flight.flight_number} ({new_flight.origin}->{new_flight.destination})",
+            old_fare=old_fare_per_pax,
+            new_fare=new_fare_per_pax,
+            fare_difference=fare_diff_per_pax,
+            change_fee=change_fee,
+            total_cost_for_segment=round(total_for_seg, 2),
+        ))
+
+    total_grand = total_fare_diff + total_fees
+    total_due = max(0.0, round(total_grand, 2))
+    total_refund = max(0.0, round(-total_grand, 2)) if total_grand < 0 else 0.0
+
+    return ExchangeQuoteOut(
+        pnr_code=pnr_code.upper(),
+        currency=pnr.currency,
+        total_fare_difference=round(total_fare_diff, 2),
+        total_change_fees=round(total_fees, 2),
+        total_amount_due=total_due,
+        total_refund_due=total_refund,
+        lines=lines,
+        conditions=conditions,
+        requires_payment=total_due > 0,
+    )
+
+
+async def execute_exchange(pnr_code: str, new_flight_ids: list, db: AsyncSession) -> dict:
+    """Execute l echange de vol apres validation du devis."""
+    quote = await calculate_exchange_quote(pnr_code, new_flight_ids, db)
+
+    result = await db.execute(select(PNR).where(PNR.pnr_code == pnr_code.upper()))
+    pnr = result.scalar_one_or_none()
+
+    cabin_val = pnr.cabin_class.value if hasattr(pnr.cabin_class, "value") else str(pnr.cabin_class)
+    avail_attr, price_attr = _CABIN_MAP[cabin_val]
+
+    items_res = await db.execute(select(BookingItem).where(BookingItem.pnr_id == pnr.id))
+    all_items = items_res.scalars().all()
+
+    segments_by_idx: dict = {}
+    for item in all_items:
+        segments_by_idx.setdefault(item.segment_index, []).append(item)
+
+    for seg_idx, new_flight_id in enumerate(new_flight_ids):
+        seg_items = segments_by_idx.get(seg_idx, [])
+
+        new_fl_res = await db.execute(select(Flight).where(Flight.id == new_flight_id))
+        new_flight = new_fl_res.scalar_one_or_none()
+        new_fare = float(getattr(new_flight, price_attr, 0) or 0)
+
+        old_fl_res = await db.execute(select(Flight).where(Flight.id == seg_items[0].flight_id))
+        old_flight = old_fl_res.scalar_one_or_none()
+        if old_flight:
+            old_avail = int(getattr(old_flight, avail_attr, 0) or 0)
+            setattr(old_flight, avail_attr, old_avail + len(seg_items))
+
+        new_avail = int(getattr(new_flight, avail_attr, 0) or 0)
+        setattr(new_flight, avail_attr, new_avail - len(seg_items))
+
+        for item in seg_items:
+            pax_res = await db.execute(select(Passenger).where(Passenger.id == item.passenger_id))
+            pax = pax_res.scalar_one_or_none()
+            ptype = pax.passenger_type.value if pax and hasattr(pax.passenger_type, "value") else (pax.passenger_type if pax else "ADT")
+
+            if ptype == "INF":
+                fare = 52000.0
+            elif ptype == "CHD":
+                fare = round(new_fare * 0.67, 2)
+            else:
+                fare = new_fare
+            tax = round(fare * 0.12, 2)
+
+            item.flight_id = new_flight_id
+            item.origin = new_flight.origin.upper()
+            item.destination = new_flight.destination.upper()
+            item.departure_time = new_flight.departure_time
+            item.arrival_time = new_flight.arrival_time
+            item.fare_amount = fare
+            item.tax_amount = tax
+            item.total_amount = round(fare + tax, 2)
+
+    all_res = await db.execute(select(BookingItem).where(BookingItem.pnr_id == pnr.id))
+    all_upd = all_res.scalars().all()
+    new_base = sum(float(i.fare_amount) for i in all_upd)
+    new_tax = sum(float(i.tax_amount) for i in all_upd)
+    pnr.base_amount = round(new_base, 2)
+    pnr.tax_amount = round(new_tax, 2)
+    pnr.total_amount = round(new_base + new_tax, 2)
+    pnr.updated_at = datetime.now(timezone.utc)
+
+    await db.commit()
+
+    payload = {
+        "pnr_code": pnr_code.upper(),
+        "status": "EXCHANGED",
+        "new_total_amount": pnr.total_amount,
+        "currency": pnr.currency,
+        "amount_due": quote.total_amount_due,
+        "refund_due": quote.total_refund_due,
+        "payment_intent_id": None,
+        "message": "Echange effectue avec succes.",
+    }
+
+    if quote.total_amount_due > 0:
+        intent = stripe.PaymentIntent.create(
+            amount=int(round(quote.total_amount_due)),
+            currency=pnr.currency.lower(),
+            metadata={"pnr": pnr_code.upper(), "type": "exchange_supplement"},
+            automatic_payment_methods={"enabled": True, "allow_redirects": "never"},
+        )
+        payload["payment_intent_id"] = intent.id
+        payload["client_secret"] = intent.client_secret
+        payload["message"] = f"Echange effectue. Supplement de {quote.total_amount_due:,.0f} {pnr.currency} a payer."
+
+    return payload

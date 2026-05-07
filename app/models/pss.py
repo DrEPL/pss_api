@@ -101,17 +101,39 @@ class FareRule(Base):
     __tablename__ = "fare_rules"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Identifiants
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
     fare_class: Mapped[str] = mapped_column(String(1), nullable=False)
     cabin_class: Mapped[str] = mapped_column(SAEnum(CabinClass, name="cabin_class"), nullable=False)
     airline_code: Mapped[str] = mapped_column(String(2), nullable=False)
+    # Remboursabilité
     refundable: Mapped[bool] = mapped_column(Boolean, default=False)
-    change_fee: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    cancellation_fee_before_dept: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    cancellation_fee_after_dept: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
     no_show_fee: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
-    baggage_allowance: Mapped[int] = mapped_column(Integer, default=1)
+    # Modifiabilité
+    changeable: Mapped[bool] = mapped_column(Boolean, default=False)
+    change_fee_before_dept: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    change_fee_after_dept: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    # Bagages
+    cabin_baggage_kg: Mapped[int] = mapped_column(Integer, default=7)
+    checked_bags: Mapped[int] = mapped_column(Integer, default=0)
     baggage_weight_kg: Mapped[int] = mapped_column(Integer, default=23)
-    child_discount_pct: Mapped[float] = mapped_column(Numeric(5, 2), default=0)
-    infant_flat_fee: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
-    description: Mapped[Optional[str]] = mapped_column(String(500))
+    # Conditions
+    advance_purchase_days: Mapped[int] = mapped_column(Integer, default=0)
+    min_stay_days: Mapped[int] = mapped_column(Integer, default=0)
+    max_stay_days: Mapped[int] = mapped_column(Integer, default=365)
+    # Avantages
+    free_seat_selection: Mapped[bool] = mapped_column(Boolean, default=False)
+    priority_boarding: Mapped[bool] = mapped_column(Boolean, default=False)
+    lounge_access: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_upgradeable: Mapped[bool] = mapped_column(Boolean, default=False)
+    mileage_accrual_pct: Mapped[int] = mapped_column(Integer, default=50)
+    # Tarifs pax
+    child_discount_pct: Mapped[float] = mapped_column(Numeric(5, 2), default=33)
+    infant_flat_fee: Mapped[float] = mapped_column(Numeric(10, 2), default=52000)
+    # Description
+    conditions_summary: Mapped[Optional[str]] = mapped_column(String(2000))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 

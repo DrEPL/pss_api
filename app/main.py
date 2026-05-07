@@ -14,7 +14,7 @@ import time
 from core.config import settings
 from core.database import engine, Base
 from core.redis_client import get_redis, close_redis
-from routers import auth, flights, bookings, payments, tickets, seats, airports
+from routers import auth, flights, bookings, payments, tickets, seats, airports, after_sales
 
 logger = structlog.get_logger()
 
@@ -59,6 +59,7 @@ Utiliser `POST /auth/token` pour obtenir un JWT Bearer token.
 - **Payments** : Payment Intents Stripe, webhooks
 - **Tickets** : E-tickets après paiement
 - **Seats** : Sélection et verrou de sièges
+- **After-Sales** : Annulations, échanges, remboursements
 """,
     version="1.0.0",
     docs_url="/docs",
@@ -122,6 +123,7 @@ app.include_router(payments.router)
 app.include_router(tickets.router)
 app.include_router(seats.router)
 app.include_router(airports.router)
+app.include_router(after_sales.router)
 
 
 from schemas.responses import StandardResponse

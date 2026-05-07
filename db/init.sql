@@ -99,22 +99,41 @@ CREATE INDEX idx_flights_departure ON flights(departure_time);
 -- =============================================================================
 
 CREATE TABLE fare_rules (
-    id                  SERIAL          PRIMARY KEY,
-    fare_class          CHAR(1)         NOT NULL,  -- Y, Q, K, J, C, F, etc.
-    cabin_class         cabin_class     NOT NULL,
-    airline_code        CHAR(2)         NOT NULL,
-    refundable          BOOLEAN         NOT NULL DEFAULT FALSE,
-    change_fee          NUMERIC(8,2)    NOT NULL DEFAULT 0,
-    no_show_fee         NUMERIC(8,2)    NOT NULL DEFAULT 0,
-    baggage_allowance   INT             NOT NULL DEFAULT 1,  -- number of bags
-    baggage_weight_kg   INT             NOT NULL DEFAULT 23, -- kg per bag
-    advance_purchase    INT             NOT NULL DEFAULT 0,  -- days before departure
-    min_stay            INT             NOT NULL DEFAULT 0,  -- days minimum stay
-    max_stay            INT             NOT NULL DEFAULT 365,
-    child_discount_pct  NUMERIC(5,2)   NOT NULL DEFAULT 0,
-    infant_flat_fee     NUMERIC(8,2)   NOT NULL DEFAULT 0,
-    description         TEXT,
-    created_at          TIMESTAMP       NOT NULL DEFAULT NOW(),
+    id                              SERIAL          PRIMARY KEY,
+    -- Identifiants tarifaires
+    name                            VARCHAR(100)    NOT NULL,           -- Nom commercial (ex: "Economy Basic", "Business Flex")
+    fare_class                      CHAR(1)         NOT NULL,           -- Lettre IATA : Y, Q, K, W, J, C, F
+    cabin_class                     cabin_class     NOT NULL,
+    airline_code                    CHAR(2)         NOT NULL,
+    -- Remboursabilité
+    refundable                      BOOLEAN         NOT NULL DEFAULT FALSE,
+    cancellation_fee_before_dept    NUMERIC(10,2)   NOT NULL DEFAULT 0, -- Pénalité annulation avant départ (XOF)
+    cancellation_fee_after_dept     NUMERIC(10,2)   NOT NULL DEFAULT 0, -- Pénalité annulation après départ (XOF)
+    no_show_fee                     NUMERIC(10,2)   NOT NULL DEFAULT 0, -- Pénalité no-show (XOF)
+    -- Modifiabilité
+    changeable                      BOOLEAN         NOT NULL DEFAULT FALSE,
+    change_fee_before_dept          NUMERIC(10,2)   NOT NULL DEFAULT 0, -- Pénalité changement avant départ (XOF)
+    change_fee_after_dept           NUMERIC(10,2)   NOT NULL DEFAULT 0, -- Pénalité changement après départ (XOF)
+    -- Bagages
+    cabin_baggage_kg                INT             NOT NULL DEFAULT 7,  -- Bagage cabine en kg
+    checked_bags                    INT             NOT NULL DEFAULT 0,  -- Nombre de bagages en soute inclus
+    baggage_weight_kg               INT             NOT NULL DEFAULT 23, -- Poids max par bagage en soute (kg)
+    -- Conditions de séjour & achat
+    advance_purchase_days           INT             NOT NULL DEFAULT 0,  -- Jours d'achat anticipé requis
+    min_stay_days                   INT             NOT NULL DEFAULT 0,  -- Séjour minimum (jours)
+    max_stay_days                   INT             NOT NULL DEFAULT 365,-- Séjour maximum (jours)
+    -- Avantages inclus
+    free_seat_selection             BOOLEAN         NOT NULL DEFAULT FALSE,
+    priority_boarding               BOOLEAN         NOT NULL DEFAULT FALSE,
+    lounge_access                   BOOLEAN         NOT NULL DEFAULT FALSE,
+    is_upgradeable                  BOOLEAN         NOT NULL DEFAULT FALSE, -- Peut être surclassé
+    mileage_accrual_pct             INT             NOT NULL DEFAULT 50,  -- % de miles gagnés
+    -- Tarifs passagers
+    child_discount_pct              NUMERIC(5,2)    NOT NULL DEFAULT 33.00,
+    infant_flat_fee                 NUMERIC(10,2)   NOT NULL DEFAULT 52000,
+    -- Description
+    conditions_summary              TEXT,           -- Résumé conditions en langage naturel
+    created_at                      TIMESTAMP       NOT NULL DEFAULT NOW(),
     UNIQUE (fare_class, cabin_class, airline_code)
 );
 
@@ -650,39 +669,267 @@ INSERT INTO aircraft (iata_code, icao_code, name, total_seats, economy_seats, pr
     ('E90', 'E190', 'Embraer 190',               100,  84,  0, 16,  0)
 ON CONFLICT DO NOTHING;
 
--- Fare rules (XOF) pour toutes les compagnies
-INSERT INTO fare_rules (fare_class, cabin_class, airline_code, refundable, change_fee, baggage_allowance, baggage_weight_kg, child_discount_pct, infant_flat_fee) VALUES
-    -- Air France
-    ('Y', 'Economy',        'AF', TRUE,  32800, 1, 23, 33.00, 52000),
-    ('W', 'PremiumEconomy', 'AF', TRUE,  49200, 2, 23, 30.00, 52000),
-    ('J', 'Business',       'AF', TRUE,      0, 2, 32, 25.00, 52000),
-    ('F', 'First',          'AF', TRUE,      0, 3, 32, 10.00, 52000),
-    -- Ethiopian Airlines
-    ('Y', 'Economy',        'ET', TRUE,  26200, 1, 23, 33.00, 52000),
-    ('W', 'PremiumEconomy', 'ET', TRUE,  39300, 2, 23, 30.00, 52000),
-    ('J', 'Business',       'ET', TRUE,      0, 2, 32, 25.00, 52000),
-    -- Kenya Airways
-    ('Y', 'Economy',        'KQ', TRUE,  32800, 1, 23, 33.00, 52000),
-    ('J', 'Business',       'KQ', TRUE,      0, 2, 32, 25.00, 52000),
-    -- Royal Air Maroc
-    ('Y', 'Economy',        'AT', TRUE,  26200, 1, 23, 33.00, 52000),
-    ('W', 'PremiumEconomy', 'AT', TRUE,  39300, 2, 23, 30.00, 52000),
-    ('J', 'Business',       'AT', TRUE,      0, 2, 32, 25.00, 52000),
-    -- ASKY Airlines
-    ('Y', 'Economy',        'KP', TRUE,  19700, 1, 20, 33.00, 52000),
-    ('J', 'Business',       'KP', TRUE,      0, 2, 23, 25.00, 52000),
-    -- Air Sénégal
-    ('Y', 'Economy',        'HC', TRUE,  26200, 1, 23, 33.00, 52000),
-    ('J', 'Business',       'HC', TRUE,      0, 2, 32, 25.00, 52000),
-    -- Air Côte d''Ivoire
-    ('Y', 'Economy',        'HF', TRUE,  19700, 1, 23, 33.00, 52000),
-    ('J', 'Business',       'HF', TRUE,      0, 2, 32, 25.00, 52000),
-    -- RwandAir
-    ('Y', 'Economy',        'WB', TRUE,  32800, 1, 23, 33.00, 52000),
-    ('J', 'Business',       'WB', TRUE,      0, 2, 32, 25.00, 52000),
-    -- EgyptAir
-    ('Y', 'Economy',        'MS', TRUE,  26200, 1, 23, 33.00, 52000),
-    ('J', 'Business',       'MS', TRUE,      0, 2, 32, 25.00, 52000)
+-- =============================================================================
+-- FARE RULES SEED DATA
+-- Tarifs réalistes en XOF pour compagnies africaines et européennes
+-- Structure : name, fare_class, cabin_class, airline_code,
+--             refundable, cancellation_fee_before_dept, cancellation_fee_after_dept, no_show_fee,
+--             changeable, change_fee_before_dept, change_fee_after_dept,
+--             cabin_baggage_kg, checked_bags, baggage_weight_kg,
+--             advance_purchase_days, min_stay_days, max_stay_days,
+--             free_seat_selection, priority_boarding, lounge_access, is_upgradeable, mileage_accrual_pct,
+--             child_discount_pct, infant_flat_fee, conditions_summary
+-- =============================================================================
+INSERT INTO fare_rules (
+    name, fare_class, cabin_class, airline_code,
+    refundable, cancellation_fee_before_dept, cancellation_fee_after_dept, no_show_fee,
+    changeable, change_fee_before_dept, change_fee_after_dept,
+    cabin_baggage_kg, checked_bags, baggage_weight_kg,
+    advance_purchase_days, min_stay_days, max_stay_days,
+    free_seat_selection, priority_boarding, lounge_access, is_upgradeable, mileage_accrual_pct,
+    child_discount_pct, infant_flat_fee, conditions_summary
+) VALUES
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- AIR SÉNÉGAL (HC)
+-- ─────────────────────────────────────────────────────────────────────────────
+('HC Economy Light', 'Q', 'Economy', 'HC',
+ FALSE, 0, 0, 131000,
+ TRUE, 65500, 131000,
+ 7, 0, 23, 14, 0, 365,
+ FALSE, FALSE, FALSE, FALSE, 25,
+ 33.00, 52000,
+ 'Tarif non remboursable. Modification autorisée contre pénalité de 65 500 XOF avant départ. 1 bagage cabine 7 kg. Aucun bagage en soute inclus. Pas de sélection de siège gratuite.'),
+
+('HC Economy Standard', 'Y', 'Economy', 'HC',
+ TRUE, 52200, 131000, 131000,
+ TRUE, 32800, 65500,
+ 7, 1, 23, 0, 0, 365,
+ FALSE, FALSE, FALSE, TRUE, 50,
+ 33.00, 52000,
+ 'Tarif remboursable avec pénalité. Modification autorisée. 1 bagage en soute 23 kg inclus. Surclassement possible contre supplément.'),
+
+('HC Economy Flex', 'K', 'Economy', 'HC',
+ TRUE, 19700, 52200, 65500,
+ TRUE, 0, 32800,
+ 7, 1, 23, 0, 0, 365,
+ TRUE, FALSE, FALSE, TRUE, 75,
+ 33.00, 52000,
+ 'Tarif flexible entièrement remboursable avant départ (pénalité réduite). Modification gratuite avant départ. Sélection siège gratuite incluse. 1 bagage en soute 23 kg.'),
+
+('HC Business', 'J', 'Business', 'HC',
+ TRUE, 0, 131000, 196500,
+ TRUE, 0, 65500,
+ 12, 2, 32, 0, 0, 365,
+ TRUE, TRUE, TRUE, FALSE, 125,
+ 25.00, 52000,
+ 'Tarif Business entièrement remboursable avant départ. Modification gratuite avant départ. 2 bagages 32 kg, accès salon, embarquement prioritaire, siège entièrement inclinable.'),
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- AIR CÔTE D''IVOIRE (HF)
+-- ─────────────────────────────────────────────────────────────────────────────
+('HF Economy Promo', 'Q', 'Economy', 'HF',
+ FALSE, 0, 0, 118000,
+ FALSE, 0, 0,
+ 7, 0, 23, 21, 0, 90,
+ FALSE, FALSE, FALSE, FALSE, 0,
+ 33.00, 52000,
+ 'Tarif promotionnel non remboursable et non modifiable. Achat 21 jours avant départ. Durée max séjour 90 jours. Aucun bagage en soute. Idéal pour les voyageurs flexibles aux petits budgets.'),
+
+('HF Economy Standard', 'Y', 'Economy', 'HF',
+ TRUE, 39400, 118000, 118000,
+ TRUE, 26200, 52400,
+ 7, 1, 23, 0, 0, 365,
+ FALSE, FALSE, FALSE, TRUE, 50,
+ 33.00, 52000,
+ 'Tarif standard remboursable avec pénalité. Modification autorisée. 1 bagage 23 kg. Surclassement possible.'),
+
+('HF Business Flex', 'J', 'Business', 'HF',
+ TRUE, 0, 157600, 157600,
+ TRUE, 0, 78800,
+ 12, 2, 32, 0, 0, 365,
+ TRUE, TRUE, TRUE, FALSE, 150,
+ 25.00, 52000,
+ 'Business entièrement remboursable avant départ. Siège lit à plat sur long-courriers. Accès salon, embarquement prioritaire, 2 bagages 32 kg, repas gastronomique à bord.'),
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- ASKY AIRLINES (KP)
+-- ─────────────────────────────────────────────────────────────────────────────
+('ASKY Economy Saver', 'Q', 'Economy', 'KP',
+ FALSE, 0, 0, 98500,
+ TRUE, 49200, 98500,
+ 7, 0, 20, 7, 0, 180,
+ FALSE, FALSE, FALSE, FALSE, 25,
+ 33.00, 52000,
+ 'Tarif économique non remboursable. Modification payante uniquement avant départ. 7 jours d''achat anticipé minimum. Aucun bagage en soute inclus. Idéal voyages courts en Afrique de l''Ouest.'),
+
+('ASKY Economy Standard', 'Y', 'Economy', 'KP',
+ TRUE, 32800, 98500, 98500,
+ TRUE, 19700, 49200,
+ 7, 1, 20, 0, 0, 365,
+ FALSE, FALSE, FALSE, TRUE, 50,
+ 33.00, 52000,
+ 'Tarif remboursable. 1 bagage 20 kg inclus. Modification autorisée avec pénalité réduite. Réseau régional Afrique de l''Ouest et Centrale.'),
+
+('ASKY Business', 'J', 'Business', 'KP',
+ TRUE, 0, 98500, 164000,
+ TRUE, 0, 49200,
+ 10, 2, 23, 0, 0, 365,
+ TRUE, TRUE, FALSE, FALSE, 100,
+ 25.00, 52000,
+ 'Business ASKY : siège large avec plus d''espace. 2 bagages 23 kg. Embarquement prioritaire. Repas à bord amélioré. Salon disponible sur les hubs principaux (LFW, ABJ).'),
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- KENYA AIRWAYS (KQ)
+-- ─────────────────────────────────────────────────────────────────────────────
+('KQ Economy Light', 'Q', 'Economy', 'KQ',
+ FALSE, 0, 0, 164000,
+ TRUE, 82000, 164000,
+ 7, 0, 23, 14, 0, 365,
+ FALSE, FALSE, FALSE, FALSE, 25,
+ 33.00, 52000,
+ 'Economy Light non remboursable. Modification payante avant départ uniquement. Achat 14 jours à l''avance. Bagage cabine 7 kg uniquement. Idéal voyageurs légers sans bagages.'),
+
+('KQ Economy Classic', 'Y', 'Economy', 'KQ',
+ TRUE, 65600, 164000, 164000,
+ TRUE, 32800, 82000,
+ 7, 1, 23, 0, 0, 365,
+ FALSE, FALSE, FALSE, TRUE, 50,
+ 33.00, 52000,
+ 'Economy Classic : tarif standard avec 1 bagage 23 kg. Remboursable avec pénalité. Modification autorisée. Programme Flying Blue applicable.'),
+
+('KQ Business Premier', 'J', 'Business', 'KQ',
+ TRUE, 0, 164000, 246000,
+ TRUE, 0, 82000,
+ 12, 2, 32, 0, 0, 365,
+ TRUE, TRUE, TRUE, FALSE, 150,
+ 25.00, 52000,
+ 'Business Premier Kenya Airways : siège lit à plat, accès salon Pride Lounge, 2 bagages 32 kg, repas gastronomique. Remboursable avant départ sans pénalité. Modification gratuite.'),
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- RWANDAIR (WB)
+-- ─────────────────────────────────────────────────────────────────────────────
+('WB Economy Eco', 'Q', 'Economy', 'WB',
+ FALSE, 0, 0, 164000,
+ TRUE, 65600, 164000,
+ 7, 0, 23, 14, 3, 365,
+ FALSE, FALSE, FALSE, FALSE, 25,
+ 33.00, 52000,
+ 'Tarif Economy Eco non remboursable. Achat 14 jours à l''avance. Modification avant départ avec pénalité. Bagage cabine 7 kg. Aucun bagage soute inclus. Connexion hub Kigali (KGL).'),
+
+('WB Economy Saver', 'Y', 'Economy', 'WB',
+ TRUE, 52400, 164000, 164000,
+ TRUE, 32800, 65600,
+ 7, 1, 23, 0, 0, 365,
+ FALSE, FALSE, FALSE, TRUE, 50,
+ 33.00, 52000,
+ 'Economy Saver remboursable. 1 bagage 23 kg. Modification payante avant départ. Réseau Afrique centrale et orientale.'),
+
+('WB Business Class', 'J', 'Business', 'WB',
+ TRUE, 0, 164000, 246000,
+ TRUE, 0, 65600,
+ 12, 2, 32, 0, 0, 365,
+ TRUE, TRUE, TRUE, FALSE, 125,
+ 25.00, 52000,
+ 'Business RwandAir : siège inclinable 160°, accès lounge Kigali et hubs partenaires, 2 bagages 32 kg, repas multi-services, wi-fi disponible à bord sur B787.'),
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- EGYPT AIR (MS)
+-- ─────────────────────────────────────────────────────────────────────────────
+('MS Economy Light', 'Q', 'Economy', 'MS',
+ FALSE, 0, 0, 131000,
+ TRUE, 65500, 131000,
+ 7, 0, 23, 14, 0, 365,
+ FALSE, FALSE, FALSE, FALSE, 25,
+ 33.00, 52000,
+ 'Tarif non remboursable. Modification avant départ avec pénalité. 14 jours d''achat anticipé. Aucun bagage soute. Idéal vols Afrique du Nord / Moyen-Orient.'),
+
+('MS Economy Standard', 'Y', 'Economy', 'MS',
+ TRUE, 52200, 131000, 131000,
+ TRUE, 26100, 65500,
+ 7, 1, 23, 0, 0, 365,
+ FALSE, FALSE, FALSE, TRUE, 50,
+ 33.00, 52000,
+ 'Tarif standard EgyptAir. Remboursable avec pénalité. 1 bagage 23 kg. Modification autorisée. Hub Le Caire (CAI) avec connexions moyen-orient et Afrique.'),
+
+('MS Business Class', 'J', 'Business', 'MS',
+ TRUE, 0, 131000, 196500,
+ TRUE, 0, 65500,
+ 12, 2, 32, 0, 0, 365,
+ TRUE, TRUE, TRUE, FALSE, 125,
+ 25.00, 52000,
+ 'Business EgyptAir : siège lit à plat sur B787 et B777. Accès Cairo Business Lounge. 2 bagages 32 kg. Repas gastronomique et boissons premium. Accès Skyteam lounge network.'),
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- ROYAL AIR MAROC (AT)
+-- ─────────────────────────────────────────────────────────────────────────────
+('AT Economy Eco', 'Q', 'Economy', 'AT',
+ FALSE, 0, 0, 131000,
+ TRUE, 52200, 131000,
+ 7, 0, 23, 21, 0, 90,
+ FALSE, FALSE, FALSE, FALSE, 0,
+ 33.00, 52000,
+ 'Tarif non remboursable. Non modifiable. Achat 21 jours avant départ, séjour max 90 jours. Aucun bagage soute. Vols Afrique du Nord, Afrique sub-saharienne, Europe.'),
+
+('AT Economy Full', 'Y', 'Economy', 'AT',
+ TRUE, 52200, 131000, 131000,
+ TRUE, 26100, 65500,
+ 7, 1, 23, 0, 0, 365,
+ FALSE, FALSE, FALSE, TRUE, 50,
+ 33.00, 52000,
+ 'Tarif Economy plein tarif. Remboursable avec pénalité. 1 bagage 23 kg. Modification autorisée. Programme Safar Flyer applicable. Hub Casablanca (CMN).'),
+
+('AT Premium Economy', 'W', 'PremiumEconomy', 'AT',
+ TRUE, 26100, 131000, 196500,
+ TRUE, 0, 65500,
+ 10, 2, 23, 0, 0, 365,
+ TRUE, FALSE, FALSE, TRUE, 100,
+ 30.00, 52000,
+ 'Premium Economy Royal Air Maroc : siège plus large avec plus d''espace jambes (38 pouces). Repas amélioré. 2 bagages 23 kg. Sélection siège gratuite. Modification gratuite avant départ.'),
+
+('AT Business Full', 'J', 'Business', 'AT',
+ TRUE, 0, 131000, 262000,
+ TRUE, 0, 52200,
+ 12, 2, 32, 0, 0, 365,
+ TRUE, TRUE, TRUE, FALSE, 150,
+ 25.00, 52000,
+ 'Business Royal Air Maroc : siège lie-flat sur long-courriers. Accès Club Maroc Lounge. 2 bagages 32 kg. Repas gastronomique signature. Service à bord premium. Réseau mondial via hub CMN.'),
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- ETHIOPIAN AIRLINES (ET)
+-- ─────────────────────────────────────────────────────────────────────────────
+('ET Economy Saver', 'Q', 'Economy', 'ET',
+ FALSE, 0, 0, 108896,
+ TRUE, 54448, 108896,
+ 7, 0, 23, 14, 0, 365,
+ FALSE, FALSE, FALSE, FALSE, 25,
+ 33.00, 52000,
+ 'Economy Saver non remboursable. Modification avant départ avec pénalité de 50%. 14 jours d''achat anticipé. Aucun bagage soute. Connexions mondiales via hub Addis-Abeba (ADD).'),
+
+('ET Economy Standard', 'Y', 'Economy', 'ET',
+ TRUE, 43558, 108896, 108896,
+ TRUE, 26224, 54448,
+ 7, 1, 23, 0, 0, 365,
+ FALSE, FALSE, FALSE, TRUE, 50,
+ 33.00, 52000,
+ 'Economy Standard Ethiopian. Remboursable avec pénalité. 1 bagage 23 kg. Modification autorisée. Programme ShebaMiles applicable. Meilleure connectivité Afrique-Monde via ADD.'),
+
+('ET Premium Economy', 'W', 'PremiumEconomy', 'ET',
+ TRUE, 21779, 108896, 163344,
+ TRUE, 0, 54448,
+ 10, 2, 23, 0, 0, 365,
+ TRUE, FALSE, FALSE, TRUE, 100,
+ 30.00, 52000,
+ 'Premium Economy Ethiopian Airlines sur B787 Dreamliner. Siège large 19 pouces, inclinaison 20°. 2 bagages 23 kg. Repas amélioré. Sélection siège gratuite. Modification gratuite avant départ.'),
+
+('ET Business Cloud Nine', 'J', 'Business', 'ET',
+ TRUE, 0, 163344, 326688,
+ TRUE, 0, 81672,
+ 12, 2, 32, 0, 0, 365,
+ TRUE, TRUE, TRUE, FALSE, 200,
+ 25.00, 52000,
+ 'Business Cloud Nine Ethiopian : siège lit à plat, accès Cloud Nine Lounge à ADD, 2 bagages 32 kg, repas gastronomique, amenity kit Bulgari, wi-fi haut débit. Meilleure note SkyTrax Afrique.')
+
 ON CONFLICT DO NOTHING;
 
 -- 50+ African flights
