@@ -130,28 +130,37 @@ async def stripe_webhook(
 
 async def _handle_payment_success(data: dict, db: AsyncSession):
     intent_id = data.get("id")
+    charge_id = data.get("latest_charge")
     pnr_code = data.get("metadata", {}).get("pnr")
-    amount_cents = data.get("amount", 0)
 
-    if not pnr_code:
-        return
+    if not intent_id:
+        raise HTTPException(400, "Webhook sans payment_intent_id")
 
-    result = await db.execute(select(PNR).where(PNR.pnr_code == pnr_code))
+    # Find the exact payment by provider_intent_id
+    pay_result = await db.execute(
+        select(Payment).where(Payment.provider_intent_id == intent_id)
+    )
+    payment = pay_result.scalars().first()
+    
+    if not payment:
+        print(f"⚠️ Webhook error: PaymentIntent {intent_id} introuvable en base de données.")
+        raise HTTPException(404, f"PaymentIntent {intent_id} introuvable")
+        
+    if payment.status == PaymentStatus.SUCCESS.value:
+        return  # Already processed
+
+    # Find the associated PNR
+    result = await db.execute(select(PNR).where(PNR.id == payment.pnr_id))
     pnr = result.scalar_one_or_none()
+    
     if not pnr or pnr.status == PNRStatus.TICKETED.value:
         return  # Already processed
 
-    # Find and update payment
-    pay_result = await db.execute(
-        select(Payment)
-        .where(Payment.pnr_id == pnr.id, Payment.status == PaymentStatus.PENDING.value)
-        .order_by(Payment.created_at.desc())
-    )
-    payment = pay_result.scalars().first()
-    if payment:
-        payment.status = PaymentStatus.SUCCESS.value
-        payment.provider_payment_id = intent_id
-        payment.webhook_received_at = datetime.now(timezone.utc)
+    # Update payment
+    payment.status = PaymentStatus.SUCCESS.value
+    if charge_id:
+        payment.provider_payment_id = charge_id
+    payment.webhook_received_at = datetime.now(timezone.utc)
 
     # Confirm PNR
     pnr.status = PNRStatus.CONFIRMED.value
@@ -159,12 +168,12 @@ async def _handle_payment_success(data: dict, db: AsyncSession):
     await db.flush()
 
     # Issue tickets
-    if payment:
-        await issue_tickets(pnr, payment, db)
+    await issue_tickets(pnr, payment, db)
 
     # Remove Redis hold
-    redis = await get_redis()
-    await redis.delete(RedisKeys.pnr_hold(pnr_code))
+    if pnr_code:
+        redis = await get_redis()
+        await redis.delete(RedisKeys.pnr_hold(pnr_code))
 
 
 async def _handle_payment_failed(data: dict, db: AsyncSession):
@@ -173,24 +182,29 @@ async def _handle_payment_failed(data: dict, db: AsyncSession):
     failure_code = data.get("last_payment_error", {}).get("code")
     failure_msg = data.get("last_payment_error", {}).get("message")
 
-    if not pnr_code:
-        return
+    if not intent_id:
+        raise HTTPException(400, "Webhook sans payment_intent_id")
 
-    result = await db.execute(select(PNR).where(PNR.pnr_code == pnr_code))
+    pay_result = await db.execute(
+        select(Payment).where(Payment.provider_intent_id == intent_id)
+    )
+    payment = pay_result.scalars().first()
+    
+    if not payment:
+        print(f"⚠️ Webhook error: PaymentIntent {intent_id} introuvable en base de données.")
+        raise HTTPException(404, f"PaymentIntent {intent_id} introuvable")
+
+    if payment.status in [PaymentStatus.SUCCESS.value, PaymentStatus.FAILED.value]:
+        return  # Already processed
+
+    result = await db.execute(select(PNR).where(PNR.id == payment.pnr_id))
     pnr = result.scalar_one_or_none()
     if not pnr:
         return
 
-    pay_result = await db.execute(
-        select(Payment)
-        .where(Payment.pnr_id == pnr.id, Payment.status == PaymentStatus.PENDING.value)
-        .order_by(Payment.created_at.desc())
-    )
-    payment = pay_result.scalars().first()
-    if payment:
-        payment.status = PaymentStatus.FAILED.value
-        payment.failure_code = failure_code
-        payment.failure_message = failure_msg
+    payment.status = PaymentStatus.FAILED.value
+    payment.failure_code = failure_code
+    payment.failure_message = failure_msg
 
     # Cancel PNR
     pnr.status = PNRStatus.CANCELLED.value
@@ -198,8 +212,9 @@ async def _handle_payment_failed(data: dict, db: AsyncSession):
     pnr.cancellation_reason = f"Paiement échoué: {failure_code}"
     await db.commit()
 
-    redis = await get_redis()
-    await redis.delete(RedisKeys.pnr_hold(pnr_code))
+    if pnr_code:
+        redis = await get_redis()
+        await redis.delete(RedisKeys.pnr_hold(pnr_code))
 
 
 @router.get(

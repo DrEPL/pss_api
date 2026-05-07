@@ -302,6 +302,7 @@ async def create_payment_intent(
             currency=curr_lower,
             metadata={"pnr": pmt.pnr},
             idempotency_key=pmt.idempotency_key,
+            automatic_payment_methods={"enabled": True, "allow_redirects": "never"},
         )
         intent_id = intent.id
         client_secret = intent.client_secret    
@@ -335,7 +336,6 @@ async def create_payment_intent(
         json.dumps({"pnr": pmt.pnr, "client_secret": client_secret}),
     )
 
-    payment.provider_payment_id = client_secret
     return payment
 
 
