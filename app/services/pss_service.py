@@ -84,6 +84,9 @@ async def create_booking(
                 f"Places insuffisantes en {cabin_val} sur le vol {flight.flight_number} "
                 f"(disponible: {available}, demandé: {paid_pax})"
             )
+        
+        # Decrement inventory
+        setattr(flight, avail_attr, available - paid_pax)
         flights.append(flight)
 
     # 1.b Validation du chaînage des vols selon le type de voyage
@@ -375,3 +378,31 @@ def _generate_ticket_number(prefix: str, pnr_id: int, item_id: int) -> str:
     """Generate IATA-style ticket number: prefix + 10-digit serial."""
     serial = f"{pnr_id:05d}{item_id:05d}"
     return f"{prefix}-{serial}"
+
+
+async def release_inventory_async(pnr_id: int, db: AsyncSession):
+    """
+    Release inventory for a cancelled or failed PNR.
+    Increments the available seats on the respective flights.
+    """
+    result = await db.execute(select(BookingItem).where(BookingItem.pnr_id == pnr_id))
+    items = result.scalars().all()
+    
+    for item in items:
+        # Ignorer les bébés car ils n'occupent généralement pas de siège
+        # ou nous comptons simplement tous les articles ?
+        # En fait, booking_items sont créés par passager (y compris INF). 
+        # Mais attendez ! Dans create_booking, nous ne décrémentons que par `paid_pax` (ADT + CHD).
+        # Nous ne devons incrémenter que pour les passagers qui sont ADT ou CHD.
+        # Nous devons donc joindre avec Passenger pour vérifier le type de passager.
+        pax_result = await db.execute(select(Passenger).where(Passenger.id == item.passenger_id))
+        pax = pax_result.scalar_one_or_none()
+        
+        if pax and pax.passenger_type.value in ["ADT", "CHD"]:
+            flight_res = await db.execute(select(Flight).where(Flight.id == item.flight_id))
+            flight = flight_res.scalar_one_or_none()
+            if flight:
+                avail_attr, _ = _CABIN_MAP[item.cabin_class.value]
+                current_avail = int(getattr(flight, avail_attr, 0) or 0)
+                setattr(flight, avail_attr, current_avail + 1)
+

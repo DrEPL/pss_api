@@ -226,6 +226,11 @@ async def cancel_booking(
     pnr.status = PNRStatus.CANCELLED.value
     pnr.cancelled_at = datetime.now(timezone.utc)
     pnr.cancellation_reason = "Annulation manuelle"
+    
+    # Release inventory
+    from services.pss_service import release_inventory_async
+    await release_inventory_async(pnr.id, db)
+    
     await db.commit()
 
     redis = await get_redis()

@@ -4,13 +4,24 @@ info:
   description: |
     Passenger Service System (PSS) Core API — type Duffel.
     Flux principal : **Search → Book → Pay → Ticket**
-  version: "1.0.0"
+    
+    Toutes les réponses suivent le format standard :
+    ```json
+    {
+      "success": true,
+      "message": "Description de l'action",
+      "data": { ... },
+      "errors": null,
+      "meta": { ... }
+    }
+    ```
+  version: "1.1.0"
   contact:
     name: PSS Core Team
 
 servers:
   - url: http://localhost:8000
-    description: Docker local
+    description: Environnement de développement local
 
 components:
   securitySchemes:
@@ -20,6 +31,60 @@ components:
       bearerFormat: JWT
 
   schemas:
+    # ── Common ────────────────────────────────────────────────────────────────
+    StandardResponse:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string, example: "Opération réussie" }
+        data: { type: object, nullable: true }
+        errors: { type: object, nullable: true }
+        meta: 
+          type: object
+          nullable: true
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer }
+
+    # ── Reference Data ────────────────────────────────────────────────────────
+    AirportOut:
+      type: object
+      properties:
+        iata_code: { type: string, example: "CDG" }
+        icao_code: { type: string, example: "LFPG", nullable: true }
+        name: { type: string, example: "Charles de Gaulle Airport" }
+        city: { type: string, example: "Paris" }
+        country: { type: string, example: "FR" }
+        timezone: { type: string, example: "Europe/Paris" }
+        latitude: { type: number, example: 49.0097, nullable: true }
+        longitude: { type: number, example: 2.5479, nullable: true }
+
+    AircraftOut:
+      type: object
+      properties:
+        id: { type: integer }
+        iata_code: { type: string, example: "320" }
+        icao_code: { type: string, example: "A320", nullable: true }
+        name: { type: string, example: "Airbus A320" }
+        total_seats: { type: integer }
+        economy_seats: { type: integer }
+        business_seats: { type: integer }
+        first_seats: { type: integer }
+
+    # ── Flights ───────────────────────────────────────────────────────────────
+    CabinOffer:
+      type: object
+      properties:
+        offer_id: { type: string, example: "off_123" }
+        cabin_class: { type: string, enum: [Economy, PremiumEconomy, Business, First] }
+        available_seats: { type: integer, example: 9 }
+        price_per_adult: { type: number, example: 250000.0 }
+        price_per_child: { type: number, example: 180000.0 }
+        price_per_infant: { type: number, example: 25000.0 }
+        total_price: { type: number, example: 455000.0 }
+        currency: { type: string, example: "XOF" }
+
     FlightOut:
       type: object
       properties:
@@ -31,14 +96,15 @@ components:
         departure_time: { type: string, format: date-time }
         arrival_time: { type: string, format: date-time }
         duration_minutes: { type: integer, example: 480 }
-        cabin_class: { type: string, enum: [Economy, PremiumEconomy, Business, First] }
-        available_seats: { type: integer, example: 42 }
-        price_per_adult: { type: number, example: 450.00 }
-        price_per_child: { type: number, example: 301.50 }
-        price_per_infant: { type: number, example: 80.00 }
-        currency: { type: string, example: "EUR" }
         status: { type: string, example: "SCHEDULED" }
+        offers:
+          type: array
+          items: { $ref: "#/components/schemas/CabinOffer" }
+        origin_airport: { $ref: "#/components/schemas/AirportOut" }
+        destination_airport: { $ref: "#/components/schemas/AirportOut" }
+        aircraft: { $ref: "#/components/schemas/AircraftOut" }
 
+    # ── Passengers ────────────────────────────────────────────────────────────
     PassengerCreate:
       type: object
       required: [first_name, last_name, passenger_type, date_of_birth]
@@ -51,10 +117,10 @@ components:
           description: "ADT=Adult, CHD=Child(2-11y), INF=Infant(<2y)"
         date_of_birth: { type: string, format: date, example: "1980-05-14" }
         gender: { type: string, enum: [M, F, U], default: "U" }
-        nationality: { type: string, example: "FR" }
+        nationality: { type: string, minLength: 2, maxLength: 2, example: "FR" }
         passport_number: { type: string, example: "12AB34567" }
         passport_expiry: { type: string, format: date }
-        passport_country: { type: string, example: "FR" }
+        passport_country: { type: string, minLength: 2, maxLength: 2, example: "FR" }
         associated_adult_id:
           type: integer
           description: "Requis pour INF (index 1-based dans la liste passagers)"
@@ -64,13 +130,21 @@ components:
         email: { type: string, format: email }
         phone: { type: string }
 
+    PassengerOut:
+      allOf:
+        - $ref: "#/components/schemas/PassengerCreate"
+        - type: object
+          properties:
+            id: { type: integer }
+            pnr_id: { type: integer }
+            created_at: { type: string, format: date-time }
+
+    # ── Bookings ──────────────────────────────────────────────────────────────
     SegmentCreate:
       type: object
-      required: [flight_id, origin, destination]
+      required: [flight_id]
       properties:
         flight_id: { type: integer, example: 1 }
-        origin: { type: string, example: "CDG" }
-        destination: { type: string, example: "JFK" }
 
     BookingCreate:
       type: object
@@ -84,6 +158,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/SegmentCreate" }
           minItems: 1
+          maxItems: 10
         passengers:
           type: array
           items: { $ref: "#/components/schemas/PassengerCreate" }
@@ -95,18 +170,23 @@ components:
           default: Economy
         currency:
           type: string
-          default: "EUR"
-      example:
-        type_trip: "RT"
-        segments:
-          - { flight_id: 1, origin: "CDG", destination: "JFK" }
-          - { flight_id: 2, origin: "JFK", destination: "CDG" }
-        passengers:
-          - { first_name: "Alice", last_name: "Dupont", passenger_type: "ADT", date_of_birth: "1980-05-14" }
-          - { first_name: "Jean",  last_name: "Dupont", passenger_type: "CHD", date_of_birth: "2015-09-30" }
-          - { first_name: "Marie", last_name: "Dupont", passenger_type: "INF", date_of_birth: "2023-03-01", associated_adult_id: 1 }
-        cabin_class: "Economy"
-        currency: "EUR"
+          default: "XOF"
+        idempotency_key: { type: string }
+
+    BookingItemOut:
+      type: object
+      properties:
+        segment_index: { type: integer }
+        flight_id: { type: integer }
+        origin: { type: string }
+        destination: { type: string }
+        departure_time: { type: string, format: date-time }
+        arrival_time: { type: string, format: date-time }
+        cabin_class: { type: string }
+        fare_amount: { type: number }
+        tax_amount: { type: number }
+        total_amount: { type: number }
+        status: { type: string }
 
     BookingOut:
       type: object
@@ -116,22 +196,24 @@ components:
         type_trip: { type: string }
         cabin_class: { type: string }
         currency: { type: string }
-        base_amount: { type: number, example: 759.00 }
-        tax_amount: { type: number, example: 91.08 }
-        total_amount: { type: number, example: 850.08 }
-        hold_expires_at: { type: string, format: date-time }
+        base_amount: { type: number, example: 75900.0 }
+        tax_amount: { type: number, example: 9100.0 }
+        total_amount: { type: number, example: 85000.0 }
+        hold_expires_at: { type: string, format: date-time, nullable: true }
         passengers:
           type: array
-          items: { $ref: "#/components/schemas/PassengerCreate" }
+          items: { $ref: "#/components/schemas/PassengerOut" }
+        segments:
+          type: array
+          items: { $ref: "#/components/schemas/BookingItemOut" }
         created_at: { type: string, format: date-time }
 
+    # ── Payments ──────────────────────────────────────────────────────────────
     PaymentInitRequest:
       type: object
-      required: [pnr, amount, currency]
+      required: [pnr]
       properties:
-        pnr: { type: string, example: "ABC123" }
-        amount: { type: number, example: 850.08 }
-        currency: { type: string, example: "EUR" }
+        pnr: { type: string, example: "ABC123", minLength: 6, maxLength: 10 }
         payment_method: { type: string, enum: [card, bank_transfer, wallet], default: "card" }
         idempotency_key: { type: string, example: "order-xyz-9876" }
 
@@ -140,20 +222,35 @@ components:
       properties:
         payment_id: { type: integer }
         payment_intent_id: { type: string, example: "pi_3OoMjXB..." }
-        client_secret: { type: string, example: "pi_3OoMjXB..._secret_..." }
+        client_secret: { type: string, example: "pi_3OoMjXB..._secret_...", nullable: true }
         amount: { type: number }
         currency: { type: string }
         status: { type: string, enum: [PENDING, SUCCESS, FAILED] }
 
+    # ── Seats ─────────────────────────────────────────────────────────────────
     SeatAssignRequest:
       type: object
       required: [pnr, passenger_id, seat_number]
       properties:
         pnr: { type: string, example: "ABC123" }
         passenger_id: { type: integer, example: 1 }
-        segment_index: { type: integer, default: 0 }
+        segment_index: { type: integer, default: 0, minimum: 0 }
         seat_number: { type: string, example: "12A", pattern: "^\\d{1,2}[A-Z]$" }
 
+    SeatOut:
+      type: object
+      properties:
+        id: { type: integer }
+        seat_number: { type: string, example: "12A" }
+        row_number: { type: integer }
+        seat_letter: { type: string }
+        cabin_class: { type: string }
+        is_window: { type: boolean }
+        is_aisle: { type: boolean }
+        is_extra_legroom: { type: boolean }
+        status: { type: string, enum: [AVAILABLE, LOCKED, OCCUPIED, BLOCKED] }
+
+    # ── Tickets ───────────────────────────────────────────────────────────────
     TicketOut:
       type: object
       properties:
@@ -165,34 +262,15 @@ components:
         status: { type: string, enum: [ISSUED, USED, CANCELLED, REFUNDED, VOID] }
         issued_at: { type: string, format: date-time }
 
+    # ── Error ─────────────────────────────────────────────────────────────────
     ErrorResponse:
       type: object
       properties:
-        detail: { type: string }
-
-    AirportOut:
-      type: object
-      properties:
-        iata_code: { type: string, example: "CDG" }
-        icao_code: { type: string, example: "LFPG" }
-        name: { type: string, example: "Charles de Gaulle Airport" }
-        city: { type: string, example: "Paris" }
-        country: { type: string, example: "FR" }
-        timezone: { type: string, example: "Europe/Paris" }
-        latitude: { type: number, example: 49.0097 }
-        longitude: { type: number, example: 2.5479 }
-
-    AircraftOut:
-      type: object
-      properties:
-        id: { type: integer }
-        iata_code: { type: string, example: "320" }
-        icao_code: { type: string, example: "A320" }
-        name: { type: string, example: "Airbus A320" }
-        total_seats: { type: integer }
-        economy_seats: { type: integer }
-        business_seats: { type: integer }
-        first_seats: { type: integer }
+        success: { type: boolean, example: false }
+        message: { type: string }
+        data: { type: object, nullable: true }
+        errors: { type: object, nullable: true }
+        meta: { type: object, nullable: true }
 
 security:
   - BearerAuth: []
@@ -215,9 +293,19 @@ paths:
                 username: { type: string, minLength: 3 }
                 password: { type: string, minLength: 8 }
                 full_name: { type: string }
+                agency_code: { type: string }
       responses:
-        "201": { description: Compte créé }
-        "400": { description: Email/username déjà utilisé }
+        "201":
+          description: Compte créé
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/StandardResponse" } # Actually just a success msg in data
+        "400": { $ref: "#/components/responses/BadRequest" }
 
   /auth/token:
     post:
@@ -240,20 +328,41 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  access_token: { type: string }
-                  refresh_token: { type: string }
-                  token_type: { type: string }
-                  expires_in: { type: integer }
-        "401": { description: Identifiants invalides }
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          access_token: { type: string }
+                          refresh_token: { type: string }
+                          token_type: { type: string }
+                          expires_in: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /auth/me:
     get:
       tags: [Auth]
       summary: Profil utilisateur courant
       responses:
-        "200": { description: Profil utilisateur }
+        "200":
+          description: Profil utilisateur
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          id: { type: string, format: uuid }
+                          email: { type: string }
+                          username: { type: string }
+                          full_name: { type: string }
+                          is_admin: { type: boolean }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /flights/search:
@@ -280,8 +389,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [Economy, PremiumEconomy, Business, First]
-            default: Economy
+            description: "Filtre cabine : 'Economy' (Economy + PremiumEconomy) | 'Business' (Business + First)"
         - name: adults
           in: query
           schema: { type: integer, minimum: 1, maximum: 9, default: 1 }
@@ -297,8 +405,13 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: "#/components/schemas/FlightOut" }
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/FlightOut" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /bookings:
@@ -321,15 +434,15 @@ paths:
           description: PNR créé (HELD)
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/BookingOut" }
-              example:
-                pnr: "ABC123"
-                status: "HELD"
-                total_amount: 850.08
-                hold_expires_at: "2026-05-06T03:12:05Z"
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/BookingOut" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { description: Siège ou vol non disponible }
-        "422": { description: Données invalides }
+        "422": { $ref: "#/components/responses/ValidationError" }
 
   /bookings/{pnr_code}:
     get:
@@ -344,8 +457,13 @@ paths:
         "200":
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/BookingOut" }
-        "404": { description: PNR introuvable }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/BookingOut" }
+        "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [Bookings]
       summary: Annuler un PNR (HELD ou CONFIRMED)
@@ -355,9 +473,13 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "204": { description: PNR annulé }
+        "200":
+          description: PNR annulé
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StandardResponse" }
         "400": { description: PNR TICKETED - annulation impossible directement }
-        "404": { description: PNR introuvable }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /payments/init:
     post:
@@ -378,10 +500,14 @@ paths:
           description: Payment Intent créé
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/PaymentIntentOut" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/PaymentIntentOut" }
         "400": { description: PNR en mauvais statut }
-        "404": { description: PNR introuvable }
-        "409": { description: Clé d'idempotence déjà utilisée }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /payments/webhook:
     post:
@@ -439,7 +565,15 @@ paths:
       responses:
         "200":
           description: Statut paiements
-        "404": { description: PNR introuvable }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { type: object } }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /tickets/{pnr_code}:
     get:
@@ -456,9 +590,14 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: "#/components/schemas/TicketOut" }
-        "404": { description: PNR ou tickets introuvables }
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/TicketOut" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /tickets/issue/{pnr_code}:
     post:
@@ -475,14 +614,19 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  pnr: { type: string }
-                  status: { type: string }
-                  tickets_issued: { type: integer }
-                  ticket_numbers: { type: array, items: { type: string } }
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          pnr: { type: string }
+                          status: { type: string }
+                          tickets_issued: { type: integer }
+                          ticket_numbers: { type: array, items: { type: string } }
         "400": { description: Conditions non remplies }
-        "404": { description: PNR introuvable }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /seats/assign:
     patch:
@@ -499,13 +643,18 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  pnr: { type: string }
-                  seat_number: { type: string }
-                  locked_until: { type: string, format: date-time }
-                  status: { type: string }
-        "404": { description: PNR ou segment introuvable }
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          pnr: { type: string }
+                          seat_number: { type: string }
+                          locked_until: { type: string, format: date-time }
+                          status: { type: string }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: Siège déjà pris }
 
   /seats/{flight_id}/map:
@@ -526,7 +675,17 @@ paths:
       responses:
         "200":
           description: Plan de cabine avec disponibilité
-        "404": { description: Vol introuvable }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/SeatOut" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /airports:
     get:
@@ -549,8 +708,13 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: "#/components/schemas/AirportOut" }
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/AirportOut" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /airports/{iata_code}:
@@ -567,9 +731,14 @@ paths:
           description: Détails de l'aéroport
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/AirportOut" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AirportOut" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { description: Aéroport introuvable }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /health:
     get:
@@ -582,16 +751,41 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  status: { type: string, enum: [healthy, degraded] }
-                  redis: { type: string }
-                  environment: { type: string }
+                allOf:
+                  - $ref: "#/components/schemas/StandardResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          status: { type: string, enum: [healthy, degraded] }
+                          redis: { type: string }
+                          environment: { type: string }
 
 components:
   responses:
     Unauthorized:
       description: Token JWT manquant ou invalide
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    NotFound:
+      description: Ressource introuvable
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    BadRequest:
+      description: Requête malformée
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    ValidationError:
+      description: Erreur de validation des données
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Conflict:
+      description: Conflit d'état (ex: siège déjà pris)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }

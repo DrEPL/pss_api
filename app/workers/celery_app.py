@@ -63,6 +63,19 @@ def expire_held_pnrs(self):
             pnr.cancelled_at = now
             pnr.cancellation_reason = "TTL expiré - annulation automatique"
             count += 1
+            
+            # Release inventory (sync)
+            from models.pss import BookingItem, Flight, Passenger
+            from services.pss_service import _CABIN_MAP
+            items = db.execute(select(BookingItem).where(BookingItem.pnr_id == pnr.id)).scalars().all()
+            for item in items:
+                pax = db.execute(select(Passenger).where(Passenger.id == item.passenger_id)).scalar_one_or_none()
+                if pax and pax.passenger_type.value in ["ADT", "CHD"]:
+                    flight = db.execute(select(Flight).where(Flight.id == item.flight_id)).scalar_one_or_none()
+                    if flight:
+                        avail_attr, _ = _CABIN_MAP[item.cabin_class.value]
+                        current_avail = int(getattr(flight, avail_attr, 0) or 0)
+                        setattr(flight, avail_attr, current_avail + 1)
 
         db.commit()
 

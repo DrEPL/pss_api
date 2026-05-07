@@ -210,6 +210,11 @@ async def _handle_payment_failed(data: dict, db: AsyncSession):
     pnr.status = PNRStatus.CANCELLED.value
     pnr.cancelled_at = datetime.now(timezone.utc)
     pnr.cancellation_reason = f"Paiement échoué: {failure_code}"
+    
+    # Release inventory
+    from services.pss_service import release_inventory_async
+    await release_inventory_async(pnr.id, db)
+    
     await db.commit()
 
     if pnr_code:
